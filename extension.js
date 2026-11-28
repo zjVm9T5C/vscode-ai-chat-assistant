@@ -1,0 +1,896 @@
+'use strict';
+
+const vscode = require('vscode');
+const {
+    createSampleSnapshot, offlineReply, developerExplain, hintsDocumentText,
+    chatDocumentText, HINTS_LABEL, CHAT_EXPORT_LABEL, TOPICS, TOPIC_LABEL, REPLY_SCHEMA
+} = require('./chat-data');
+const { sendChat, continueChat, warmModel, MODEL } = require('./adapter');
+const { renderChatHtml } = require('./chat');
+
+const PANEL_TYPE = 'aiChatAssistant';
+
+// Chat history lives only in VS Code's ExtensionContext.globalState. There is
+// no file, network, command, token or credential access anywhere in this path.
+const HISTORY_KEY = 'aiChat.history.v1';
+const HISTORY_SCHEMA = 'ai-chat-history/v1';
+const EASY_READ_KEY = 'aiChat.easyRead.v1';
+const HISTORY_LIMITS = Object.freeze({
+    maxChats: 30,
+    maxMessages: 100,
+    maxMessageChars: 4000,
+    maxHints: 8
+});
+
+let currentPanel = null;
+let cachedState = null;
+let extensionContext = null;
+let history = null;
+// Plain high-contrast reading mode. Stored locally like history; no settings
+// file, network or credential access. null means "not loaded yet".
+let easyRead = null;
+// Only the most recent model reply can be continued. Cleared on a new
+// question, a chat switch, a cancel, disable, or panel close so no stale
+// context is replayed into another conversation.
+let continuation = null;
+
+// --- local chat history ------------------------------------------------------
+// All helpers below operate on plain, sanitized objects. A malformed or stale
+// stored value is normalized rather than trusted, and every write is capped so
+// a long-running local session cannot grow without bound.
+
+function nowIso() {
+    return new Date().toISOString();
+}
+
+function newChatId() {
+    return 'chat-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+}
+
+function asText(value, max) {
+    const limit = Number.isInteger(max) && max > 0 ? max : 120;
+    return String(value == null ? '' : value).slice(0, limit);
+}
+
+function emptyHistory() {
+    return { schema: HISTORY_SCHEMA, activeId: '', chats: [] };
+}
+
+function normalizeMessage(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { return null; }
+    const role = raw.role === 'user' ? 'user' : (raw.role === 'assistant' ? 'assistant' : null);
+    if (!role) { return null; }
+    const text = asText(raw.text, HISTORY_LIMITS.maxMessageChars);
+    if (!text) { return null; }
+    const hints = Array.isArray(raw.hints)
+        ? raw.hints.slice(0, HISTORY_LIMITS.maxHints).map((hint) => asText(hint, 200)).filter(Boolean)
+        : [];
+    return {
+        role,
+        text,
+        label: asText(raw.label, 140),
+        hints,
+        at: asText(raw.at, 40) || nowIso()
+    };
+}
+
+function normalizeChat(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { return null; }
+    const messages = (Array.isArray(raw.messages) ? raw.messages : [])
+        .map(normalizeMessage)
+        .filter(Boolean)
+        .slice(-HISTORY_LIMITS.maxMessages);
+    const timestamp = nowIso();
+    return {
+        id: asText(raw.id, 80) || newChatId(),
+        title: asText(raw.title, 80) || 'New chat',
+        createdAt: asText(raw.createdAt, 40) || timestamp,
+        updatedAt: asText(raw.updatedAt, 40) || timestamp,
+        is_slide: raw.is_slide === true,
+        locked: raw.locked === true,
+        messages
+    };
+}
+
+function normalizeHistory(raw) {
+    const result = emptyHistory();
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { return result; }
+    const chats = (Array.isArray(raw.chats) ? raw.chats : [])
+        .map(normalizeChat)
+        .filter(Boolean)
+        .slice(-HISTORY_LIMITS.maxChats);
+    result.chats = chats;
+    const requested = asText(raw.activeId, 80);
+    result.activeId = chats.some((chat) => chat.id === requested)
+        ? requested
+        : (chats.length ? chats[0].id : '');
+    return result;
+}
+
+function cloneHistory(input) {
+    const source = input || emptyHistory();
+    return {
+        schema: HISTORY_SCHEMA,
+        activeId: source.activeId,
+        chats: source.chats.map((chat) => ({
+            id: chat.id,
+            title: chat.title,
+            createdAt: chat.createdAt,
+            updatedAt: chat.updatedAt,
+            is_slide: chat.is_slide === true,
+            locked: chat.locked === true,
+            messages: chat.messages.map((message) => ({
+                role: message.role,
+                text: message.text,
+                label: message.label,
+                hints: message.hints.slice(),
+                at: message.at
+            }))
+        }))
+    };
+}
+
+function createChatRecord() {
+    const timestamp = nowIso();
+    return {
+        id: newChatId(), title: 'New chat', createdAt: timestamp, updatedAt: timestamp,
+        is_slide: false, locked: false, messages: []
+    };
+}
+
+function activeChat() {
+    if (!history) { return null; }
+    return history.chats.find((chat) => chat.id === history.activeId) || null;
+}
+
+function ensureHistory(context) {
+    if (context) { extensionContext = context; }
+    if (history) { return history; }
+    let stored = null;
+    if (extensionContext && extensionContext.globalState) {
+        stored = extensionContext.globalState.get(HISTORY_KEY, null);
+    }
+    history = normalizeHistory(stored);
+    if (!history.chats.length) {
+        const first = createChatRecord();
+        history.chats.push(first);
+        history.activeId = first.id;
+        saveHistory();
+    }
+    return history;
+}
+
+async function saveHistory() {
+    if (!extensionContext || !extensionContext.globalState || !history) { return false; }
+    try {
+        await extensionContext.globalState.update(HISTORY_KEY, cloneHistory(history));
+        return true;
+    } catch (error) {
+        // Persistence is best-effort; the in-memory chat still works and stays
+        // local. No error text is shown because it may contain host paths.
+        return false;
+    }
+}
+
+function historyView() {
+    const state = ensureHistory();
+    return cloneHistory(state);
+}
+
+function postHistory() {
+    if (currentPanel) {
+        currentPanel.webview.postMessage({ type: 'history', history: historyView() });
+    }
+}
+
+// Readability preference: default off, explicit toggle only, local globalState
+// only. It does not change any VS Code setting or any adapter behaviour.
+function ensureEasyRead(context) {
+    if (context) { extensionContext = context; }
+    if (easyRead === null) {
+        easyRead = false;
+        if (extensionContext && extensionContext.globalState) {
+            easyRead = extensionContext.globalState.get(EASY_READ_KEY, false) === true;
+        }
+    }
+    return easyRead;
+}
+
+async function setEasyRead(value) {
+    const next = value === true;
+    easyRead = next;
+    if (extensionContext && extensionContext.globalState) {
+        try {
+            await extensionContext.globalState.update(EASY_READ_KEY, next);
+        } catch (error) {
+            // Best effort only; the in-memory toggle still works locally.
+        }
+    }
+    return next;
+}
+
+// Lightweight reload used when VS Code activates the extension (including
+// after a tools restart). It re-reads only local globalState and the labelled
+// sample snapshot; it never reloads the window or touches files, tokens,
+// credentials or the network.
+async function reloadLocalState(context) {
+    if (context) { extensionContext = context; }
+    history = null;
+    easyRead = null;
+    continuation = null;
+    ensureHistory(extensionContext);
+    ensureEasyRead(extensionContext);
+    await loadSnapshot();
+    postHistory();
+    if (currentPanel) {
+        currentPanel.webview.postMessage({ type: 'easyReadState', enabled: easyRead === true });
+    }
+    return true;
+}
+
+function deriveTitle(text) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) { return 'New chat'; }
+    return clean.length > 42 ? clean.slice(0, 41) + '…' : clean;
+}
+
+async function appendMessage(role, text, label, hints) {
+    const state = ensureHistory();
+    let chat = activeChat();
+    if (!chat) {
+        chat = createChatRecord();
+        state.chats.push(chat);
+        state.activeId = chat.id;
+    }
+    const message = normalizeMessage({
+        role,
+        text,
+        label,
+        hints: Array.isArray(hints) ? hints : [],
+        at: nowIso()
+    });
+    if (!message) { return null; }
+    chat.messages.push(message);
+    if (chat.messages.length > HISTORY_LIMITS.maxMessages) {
+        chat.messages.splice(0, chat.messages.length - HISTORY_LIMITS.maxMessages);
+    }
+    if (message.role === 'user' && chat.title === 'New chat') {
+        chat.title = deriveTitle(message.text);
+    }
+    chat.updatedAt = message.at;
+    await saveHistory();
+    postHistory();
+    return cloneHistory(state).chats.find((item) => item.id === chat.id).messages.slice(-1)[0];
+}
+
+async function newChat() {
+    const state = ensureHistory();
+    const chat = createChatRecord();
+    state.chats.push(chat);
+    while (state.chats.length > HISTORY_LIMITS.maxChats) {
+        state.chats.shift();
+    }
+    state.activeId = chat.id;
+    cancelContinue();
+    await saveHistory();
+    postHistory();
+    return cloneHistory(state).chats.find((item) => item.id === chat.id);
+}
+
+async function selectChat(id) {
+    const state = ensureHistory();
+    const requested = asText(id, 80);
+    const found = state.chats.find((chat) => chat.id === requested);
+    if (!found) { return null; }
+    if (state.activeId !== found.id) { cancelContinue(); }
+    state.activeId = found.id;
+    await saveHistory();
+    postHistory();
+    return cloneHistory(state).chats.find((chat) => chat.id === found.id);
+}
+
+// Owner-controlled title for a locally stored chat. Only the title field is
+// touched: messages, slide flag, caps and schema stay exactly as they are.
+async function renameChat(id, title) {
+    const state = ensureHistory();
+    const requested = asText(id, 80);
+    const chat = state.chats.find((item) => item.id === requested);
+    if (!chat) { return null; }
+    const clean = asText(title, 80).trim();
+    if (!clean) { return null; }
+    chat.title = clean;
+    await saveHistory();
+    postHistory();
+    return cloneHistory(state).chats.find((item) => item.id === chat.id);
+}
+
+async function deleteChat(id) {
+    const state = ensureHistory();
+    const requested = asText(id, 80);
+    const index = state.chats.findIndex((chat) => chat.id === requested);
+    if (index < 0) { return false; }
+    const wasActive = state.activeId === requested;
+    state.chats.splice(index, 1);
+    if (!state.chats.length) {
+        const fresh = createChatRecord();
+        state.chats.push(fresh);
+        state.activeId = fresh.id;
+    } else if (wasActive) {
+        const recent = state.chats.slice().sort((a, b) =>
+            String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
+        state.activeId = recent.id;
+    }
+    if (wasActive) { cancelContinue(); }
+    await saveHistory();
+    postHistory();
+    return true;
+}
+
+async function clearChat() {
+    const state = ensureHistory();
+    const chat = activeChat();
+    if (!chat) { return false; }
+    if (chat.locked === true) { postLockedNotice(); return false; }
+    chat.messages = [];
+    chat.title = 'New chat';
+    chat.updatedAt = nowIso();
+    cancelContinue();
+    await saveHistory();
+    postHistory();
+    return true;
+}
+
+// A locked conversation is read-only. The flag is a strict boolean on the chat
+// record in the same local history, just like is_slide; it changes no setting
+// and adds no file, network, token or credential access. It is enforced here as
+// well as in the webview so an old or stale panel cannot add turns to a locked
+// chat.
+function activeIsLocked() {
+    const chat = activeChat();
+    return !!(chat && chat.locked === true);
+}
+
+function postLockedNotice() {
+    if (currentPanel) {
+        currentPanel.webview.postMessage({
+            type: 'notice',
+            answer: 'This conversation is locked. Unlock it before adding messages or clearing it.',
+            label: 'CONVERSATION LOCKED — read only',
+            hints: []
+        });
+    }
+}
+
+async function setLocked(id, value) {
+    const state = ensureHistory();
+    const requested = asText(id, 80) || state.activeId;
+    const chat = state.chats.find((item) => item.id === requested) || null;
+    if (!chat) { return null; }
+    chat.locked = value === true;
+    if (chat.locked) { cancelContinue(); }
+    await saveHistory();
+    postHistory();
+    return cloneHistory(state).chats.find((item) => item.id === chat.id);
+}
+
+async function toggleLocked(id) {
+    const state = ensureHistory();
+    const requested = asText(id, 80) || state.activeId;
+    const chat = state.chats.find((item) => item.id === requested) || null;
+    if (!chat) { return null; }
+    return setLocked(chat.id, chat.locked !== true);
+}
+
+// Slide mode is a flag on a chat, never a rewrite of its messages. The flag is
+// persisted in the same local globalState history. The webview shows the
+// history toggle only while is_slide is true.
+async function setSlide(id, value) {
+    const state = ensureHistory();
+    const requested = asText(id, 80) || state.activeId;
+    const chat = state.chats.find((item) => item.id === requested) || null;
+    if (!chat) { return null; }
+    chat.is_slide = value === true;
+    await saveHistory();
+    postHistory();
+    return cloneHistory(state).chats.find((item) => item.id === chat.id);
+}
+
+async function toggleSlide(id) {
+    const state = ensureHistory();
+    const requested = asText(id, 80) || state.activeId;
+    const chat = state.chats.find((item) => item.id === requested) || null;
+    if (!chat) { return null; }
+    return setSlide(chat.id, chat.is_slide !== true);
+}
+
+async function makeSlide(id) {
+    return setSlide(id, true);
+}
+
+// Closing the AI Chat Assistant closes every slide deck with it: no deck is
+// left open to reappear when the panel is opened again. Messages and history
+// are untouched; only the transient is_slide flags are cleared.
+async function closeSlideDecks() {
+    const state = ensureHistory();
+    let closed = 0;
+    state.chats.forEach((chat) => {
+        if (chat.is_slide === true) {
+            chat.is_slide = false;
+            closed += 1;
+        }
+    });
+    if (closed) { await saveHistory(); }
+    return closed;
+}
+
+function viewState(data, source, error) {
+    return {
+        kubernetes: data && data.kubernetes ? data.kubernetes : {},
+        languages: data && Array.isArray(data.languages) ? data.languages : [],
+        frameworks: data && Array.isArray(data.frameworks) ? data.frameworks : [],
+        algorithms: data && Array.isArray(data.algorithms) ? data.algorithms : [],
+        safety: data && Array.isArray(data.safety) ? data.safety : [],
+        source,
+        label: data && data.label ? data.label : '',
+        error: error || null,
+        endpoint: 'not configured',
+        modelName: MODEL,
+        modelActive: false,
+        updatedAt: new Date().toISOString()
+    };
+}
+
+function sampleState(error) {
+    return viewState(createSampleSnapshot(), 'sample', error);
+}
+
+function adapterOptions() {
+    const settings = vscode.workspace.getConfiguration('aiChat');
+    return {
+        enabled: settings.get('adapter.enabled', false) === true,
+        host: String(settings.get('adapter.host', '127.0.0.1')),
+        port: Number(settings.get('adapter.port', 11434))
+    };
+}
+
+async function loadSnapshot() {
+    // The context panel is always the bundled, labelled sample snapshot. This
+    // extension never reads live cluster state or Pulumi state, even when the
+    // optional local model adapter is enabled.
+    cachedState = sampleState(null);
+    const config = adapterOptions();
+    if (config.enabled) {
+        cachedState.endpoint = config.host + ':' + config.port + ' (local model, opt-in)';
+        cachedState.modelActive = true;
+    }
+    postState();
+    return cachedState;
+}
+
+function postState() {
+    if (currentPanel && cachedState) {
+        currentPanel.webview.postMessage({ type: 'snapshot', state: cachedState });
+    }
+}
+
+// Explicit user action from the chat header. This is the only path that
+// changes aiChat.adapter.enabled; nothing is enabled by default or on install.
+async function setModelEnabled(enabled) {
+    const settings = vscode.workspace.getConfiguration('aiChat');
+    const value = enabled === true;
+    const target = vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : undefined;
+    await settings.update('adapter.enabled', value, target);
+    await loadSnapshot();
+    // Disabling the model invalidates any pending continuation context.
+    if (!value) {
+        cancelContinue();
+    }
+
+    // Warm the installed model in the background. The toggle response is not
+    // held up by a cold load, and the notice tells the owner when it is ready.
+    if (value) {
+        const panel = currentPanel;
+        const config = adapterOptions();
+        warmModel({ host: config.host, port: config.port }).then(() => {
+            if (panel) {
+                panel.webview.postMessage({
+                    type: 'notice',
+                    answer: 'Installed model is loaded and ready. Replies are labelled LOCAL MODEL; verify them against host evidence before acting.',
+                    label: 'LOCAL MODEL — ready',
+                    hints: []
+                });
+            }
+        }).catch((error) => {
+            if (panel) {
+                panel.webview.postMessage({
+                    type: 'notice',
+                    answer: 'Installed model warm-up failed: ' + error.message + '. Chat will stay on labelled offline answers until it is available.',
+                    label: 'LOCAL MODEL — unavailable',
+                    hints: []
+                });
+            }
+        });
+    }
+
+    if (currentPanel) {
+        currentPanel.webview.postMessage({
+            type: 'notice',
+            answer: value
+                ? 'Installed loopback model enabled (' + MODEL + '). It is checked against /api/tags first, so no model is downloaded. Settings Guard will show WARN while opt-in is active.'
+                : 'Installed loopback model disabled. Chat answers are offline and labelled again.',
+            label: value ? 'LOCAL MODEL — loopback only' : 'OFFLINE SAMPLE — not a live model',
+            hints: []
+        });
+    }
+    return value;
+}
+
+async function answerMessage(message, topic) {
+    if (activeIsLocked()) { postLockedNotice(); return null; }
+    const config = adapterOptions();
+    let reply;
+    // A new question invalidates the previous answer's continuation context.
+    continuation = null;
+    postClearContinue();
+
+    // Persist the user turn before any model or offline work. The webview
+    // re-renders from history, so both sides stay in sync without a second
+    // local copy and without writing a file.
+    await appendMessage('user', message, '', []);
+
+    if (config.enabled) {
+        if (currentPanel) {
+            currentPanel.webview.postMessage({
+                type: 'notice',
+                answer: 'Asking the installed loopback model. On this host a cold reply can take several minutes; the answer will be labelled LOCAL MODEL.',
+                label: 'LOCAL MODEL — waiting',
+                hints: []
+            });
+        }
+        try {
+            reply = await sendChat({ host: config.host, port: config.port }, message, topic);
+        } catch (error) {
+            const fallback = offlineReply(message, topic);
+            fallback.label = 'LOCAL MODEL FALLBACK — offline answer (adapter unavailable: ' + error.message + ')';
+            reply = fallback;
+        }
+    } else {
+        reply = offlineReply(message, topic);
+    }
+
+    if (reply.source === 'local-ollama' && reply.truncated
+        && Array.isArray(reply.context) && reply.context.length > 0) {
+        const state = ensureHistory();
+        continuation = {
+            context: reply.context.slice(),
+            topic: String(topic || 'general'),
+            chatId: state.activeId
+        };
+        reply.continueAvailable = true;
+    }
+
+    await appendMessage('assistant', reply.answer, reply.label, reply.hints);
+    if (currentPanel) {
+        // The assistant message is already in history; the webview only needs
+        // the continuation state from this message.
+        currentPanel.webview.postMessage(Object.assign({}, reply, { type: 'reply', persisted: true }));
+    }
+    return reply;
+}
+
+function postClearContinue() {
+    if (currentPanel) {
+        currentPanel.webview.postMessage({ type: 'clearContinue' });
+    }
+}
+
+// Explicit user action from the Continue button. Replays Ollama's context with
+// no new prompt so the truncated answer carries on with the same installed model.
+async function continueAnswer() {
+    if (activeIsLocked()) { postLockedNotice(); return null; }
+    if (!continuation) {
+        postClearContinue();
+        return null;
+    }
+    const state = ensureHistory();
+    if (continuation.chatId && continuation.chatId !== state.activeId) {
+        cancelContinue();
+        return null;
+    }
+    const config = adapterOptions();
+    if (!config.enabled) {
+        cancelContinue();
+        return null;
+    }
+    if (currentPanel) {
+        currentPanel.webview.postMessage({
+            type: 'notice',
+            answer: 'Continuing the installed loopback model answer. This host can take several minutes per step.',
+            label: 'LOCAL MODEL — continuing',
+            hints: []
+        });
+    }
+    let reply;
+    try {
+        reply = await continueChat(
+            { host: config.host, port: config.port },
+            continuation.context,
+            continuation.topic
+        );
+    } catch (error) {
+        reply = offlineReply('continue the previous answer', continuation.topic);
+        reply.label = 'LOCAL MODEL FALLBACK — continuation unavailable (adapter unavailable: ' + error.message + ')';
+    }
+    const chatId = continuation.chatId;
+    if (reply.source === 'local-ollama' && reply.truncated
+        && Array.isArray(reply.context) && reply.context.length > 0) {
+        continuation = { context: reply.context.slice(), topic: continuation.topic, chatId };
+        reply.continueAvailable = true;
+    } else {
+        continuation = null;
+        reply.continueAvailable = false;
+    }
+    await appendMessage('assistant', reply.answer, reply.label, reply.hints);
+    if (currentPanel) {
+        currentPanel.webview.postMessage(Object.assign({}, reply, { type: 'reply', persisted: true }));
+    }
+    return reply;
+}
+
+// Explicit user action from the Cancel button, or a reset on new question.
+function cancelContinue() {
+    continuation = null;
+    postClearContinue();
+}
+
+// Opens a new untitled Markdown document with the labelled hint sheet.
+// This never writes a file: no workspace edit, no save and no fs call.
+async function getHints() {
+    const document = await vscode.workspace.openTextDocument({
+        language: 'markdown',
+        content: hintsDocumentText()
+    });
+    await vscode.window.showTextDocument(document, vscode.ViewColumn.Beside);
+    if (currentPanel) {
+        currentPanel.webview.postMessage({
+            type: 'notice',
+            answer: HINTS_LABEL + ' opened in an untitled document. Algorithm, Kubernetes, Pulumi, Python, shell, Salt, framework, study-method hints and a 100-item explained DevOps checklist are included; nothing was written to disk.',
+            label: HINTS_LABEL,
+            hints: []
+        });
+    }
+    return document;
+}
+
+// Opens the requested (or active) locally stored chat as a labelled untitled
+// Markdown document. chatDocumentText() is a pure data function: no file write,
+// no model call, no token or credential read.
+async function exportChat(id) {
+    const content = chatDocumentText(historyView(), asText(id, 80), CHAT_EXPORT_LABEL);
+    const document = await vscode.workspace.openTextDocument({
+        language: 'markdown',
+        content
+    });
+    await vscode.window.showTextDocument(document, vscode.ViewColumn.Beside);
+    if (currentPanel) {
+        currentPanel.webview.postMessage({
+            type: 'notice',
+            answer: CHAT_EXPORT_LABEL + ' opened in an untitled document. It is a copy of locally stored chat text, not model output; nothing was written to disk.',
+            label: CHAT_EXPORT_LABEL,
+            hints: []
+        });
+    }
+    return document;
+}
+
+// Topic chips are labelled offline reference answers. They are recorded in the
+// active chat so the history reflects what the owner actually saw.
+async function topicMessage(topic) {
+    if (activeIsLocked()) { postLockedNotice(); return null; }
+    cancelContinue();
+    const selected = TOPICS.find((item) => item.id === String(topic || '')) || {};
+    const answer = typeof selected.sample === 'string' ? selected.sample : '';
+    if (!answer) { return null; }
+    const reply = {
+        schema: REPLY_SCHEMA,
+        source: 'offline-topic',
+        answer,
+        label: TOPIC_LABEL,
+        hints: Array.isArray(selected.sampleHints) ? selected.sampleHints.slice() : [],
+        continueAvailable: false
+    };
+    await appendMessage('assistant', reply.answer, reply.label, reply.hints);
+    if (currentPanel) {
+        currentPanel.webview.postMessage(Object.assign({}, reply, { type: 'reply', persisted: true }));
+    }
+    return reply;
+}
+
+// Explicit Explain button: deterministic developer-style explanation of pasted
+// code or an error. Always offline and labelled; it never uses the model or any
+// token/credential, even when the optional model toggle is active.
+async function explainMessage(text) {
+    if (activeIsLocked()) { postLockedNotice(); return null; }
+    const reply = developerExplain(text);
+    if (!reply) { return null; }
+    cancelContinue();
+    await appendMessage('assistant', reply.answer, reply.label, reply.hints);
+    if (currentPanel) {
+        currentPanel.webview.postMessage(Object.assign({}, reply, { type: 'reply', persisted: true }));
+    }
+    return reply;
+}
+
+function openPanel(context) {
+    if (context) { extensionContext = context; }
+    if (currentPanel) {
+        currentPanel.reveal(vscode.ViewColumn.Active);
+        postHistory();
+        return currentPanel;
+    }
+
+    if (!cachedState) {
+        cachedState = sampleState(null);
+    }
+    const initialHistory = ensureHistory(context);
+
+    const panel = vscode.window.createWebviewPanel(
+        PANEL_TYPE,
+        'AI Chat Assistant',
+        vscode.ViewColumn.Active,
+        {
+            enableScripts: true,
+            retainContextWhenHidden: true,
+            localResourceRoots: []
+        }
+    );
+    currentPanel = panel;
+    panel.webview.html = renderChatHtml(
+        cachedState, panel.webview.cspSource, historyView(), ensureEasyRead(context)
+    );
+    panel.onDidDispose(() => {
+        if (currentPanel === panel) {
+            currentPanel = null;
+            // No point retaining context for a panel that is gone.
+            continuation = null;
+            closeSlideDecks().catch(() => {
+                // Best effort: the panel is already closed; state stays local.
+            });
+        }
+    });
+    panel.webview.onDidReceiveMessage(async (message) => {
+        if (!message) { return; }
+        if (message.type === 'openChat') {
+            openPanel(context);
+        } else if (message.type === 'reloadWindow') {
+            await vscode.commands.executeCommand('workbench.action.reloadWindow');
+        } else if (message.type === 'send') {
+            await answerMessage(message.message, message.topic);
+        } else if (message.type === 'topic') {
+            await topicMessage(message.topic);
+        } else if (message.type === 'explain') {
+            await explainMessage(message.text);
+        } else if (message.type === 'getHints') {
+            await getHints();
+        } else if (message.type === 'toggleModel') {
+            await setModelEnabled(message.enabled);
+        } else if (message.type === 'continue') {
+            await continueAnswer();
+        } else if (message.type === 'cancelContinue') {
+            cancelContinue();
+        } else if (message.type === 'newChat') {
+            await newChat();
+        } else if (message.type === 'selectChat' || message.type === 'loadChat') {
+            await selectChat(message.id);
+        } else if (message.type === 'deleteChat') {
+            await deleteChat(message.id);
+        } else if (message.type === 'renameChat') {
+            await renameChat(message.id, message.title);
+        } else if (message.type === 'exportChat') {
+            await exportChat(message.id);
+        } else if (message.type === 'clearChat') {
+            await clearChat();
+        } else if (message.type === 'toggleLock') {
+            await toggleLocked(message.id);
+        } else if (message.type === 'setLock') {
+            await setLocked(message.id, message.value === true);
+        } else if (message.type === 'makeSlide') {
+            await makeSlide(message.id);
+        } else if (message.type === 'toggleSlide') {
+            await toggleSlide(message.id);
+        } else if (message.type === 'setSlide') {
+            await setSlide(message.id, message.value === true);
+        } else if (message.type === 'easyRead') {
+            await setEasyRead(message.enabled);
+        }
+    });
+    if (context && Array.isArray(context.subscriptions)) {
+        context.subscriptions.push(panel);
+    }
+    loadSnapshot();
+    return panel;
+}
+
+function activate(context) {
+    extensionContext = context;
+    ensureHistory(context);
+    ensureEasyRead(context);
+    context.subscriptions.push(
+        vscode.commands.registerCommand('aiChat.open', () => openPanel(context)),
+        vscode.commands.registerCommand('aiChat.getHints', () => getHints()),
+        vscode.commands.registerCommand('aichat.open', () => openPanel(context)),
+        vscode.commands.registerCommand('aichat.getHints', () => getHints()),
+        vscode.commands.registerCommand('aiChat.reloadWindow', () =>
+            vscode.commands.executeCommand('workbench.action.reloadWindow')),
+        vscode.commands.registerCommand('aichat.reloadWindow', () =>
+            vscode.commands.executeCommand('workbench.action.reloadWindow'))
+    );
+    const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+    status.text = '$(comment-discussion) AI Chat';
+    status.tooltip = 'Open AI Chat Assistant (aiChat.open / aichat.open)';
+    status.command = 'aiChat.open';
+    status.show();
+    const reloadStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 99);
+    reloadStatus.text = '$(sync) Reload Chat';
+    reloadStatus.tooltip = 'Reload the VS Code window (aiChat.reloadWindow)';
+    reloadStatus.command = 'aiChat.reloadWindow';
+    reloadStatus.show();
+    context.subscriptions.push(status, reloadStatus);
+    // VS Code calls activate on onStartupFinished, so this refreshes local
+    // state after a reboot/tools restart without reloading the window itself.
+    void reloadLocalState(context);
+}
+
+function deactivate() {
+    currentPanel = null;
+    continuation = null;
+    // A later activation reloads history and readability from globalState.
+    history = null;
+    easyRead = null;
+}
+
+module.exports = {
+    activate,
+    deactivate,
+    loadSnapshot,
+    answerMessage,
+    continueAnswer,
+    cancelContinue,
+    setModelEnabled,
+    getHints,
+    openPanel,
+    reloadLocalState,
+    sampleState,
+    topicMessage,
+    explainMessage,
+    historySnapshot: historyView,
+    newChat,
+    selectChat,
+    loadChat: selectChat,
+    deleteChat,
+    renameChat,
+    exportChat,
+    clearChat,
+    setLocked,
+    toggleLocked,
+    activeIsLocked,
+    setSlide,
+    toggleSlide,
+    makeSlide,
+    closeSlideDecks,
+    setEasyRead,
+    easyReadView: ensureEasyRead,
+    HISTORY_KEY,
+    HISTORY_SCHEMA,
+    EASY_READ_KEY,
+    HISTORY_LIMITS,
+    PANEL_TYPE,
+    __reset: () => {
+        currentPanel = null;
+        cachedState = null;
+        continuation = null;
+        extensionContext = null;
+        history = null;
+        easyRead = null;
+    }
+};

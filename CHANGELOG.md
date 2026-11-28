@@ -1,0 +1,168 @@
+# Changelog
+
+## 0.1.0 (local rebuild — same version, not republished)
+
+- Fixed `aichat.open` being reported as a missing command. The registered ID was
+  `aiChat.open` (case-sensitive); lowercase aliases `aichat.open` and
+  `aichat.getHints` are now contributed and registered, with `onStartupFinished`
+  so the new bottom-right status-bar buttons appear without first running a
+  command. An **Open AI Chat** footer button was also added inside the chat
+  panel. Added lightweight local-state reload on startup (`onStartupFinished`)
+  plus a manual **Reload VS Code** command (`aiChat.reloadWindow` /
+  `aichat.reloadWindow`), a `$(sync) Reload Chat` status-bar item and a footer
+  button. No network, file, token, credential or storage-behaviour change.
+- Fixed invalid ARIA on the slide progress bar for an empty deck: it reported
+  `aria-valuemin=1`, `aria-valuemax=1`, `aria-valuenow=0`, a value below the
+  minimum. Both the initial markup and `updateSlideProgress()` now use a valid
+  `[0, 0]` range with value `0` when there are no slides, and a 1-based
+  `[1, total]` range when slides exist. Harness assertions check that the value
+  stays inside the range in both cases. Accessibility only; no behaviour,
+  storage, file, network, token or credential access changed.
+- Restored the **minimum 14px text** rule across the whole webview. The slide
+  beauty pass had introduced 12px overview tiles, a 13px hint and a 13px label,
+  and older badges, topic chips, message labels, icon buttons, history stamps
+  and slide toggles were 11–12px. All fixed font sizes are now 14px or larger;
+  Easy read raises notes, badges, labels and buttons to 16px. A harness guard
+  scans every fixed `font-size` declaration so this cannot regress silently.
+  Presentation only: no behaviour, setting, storage, file, network, token or
+  credential access changed.
+- Beauty pass on the slide deck, with no behaviour or storage change: slide text
+  is now 18px with 1.75 line height, 16px speaker line, 13px separated label,
+  wider line spacing between hint items, a strong left border for the speaker,
+  and a bounded line length. Added a thin high-contrast progress bar with
+  `role="progressbar"` and live `aria-valuenow/min/max` values derived from the
+  local slide index. Overview number tiles are taller with larger text. Easy
+  read keeps its black-on-white styling, the left border and the progress fill.
+  No setting, command, stored flag, file, network, token or credential access
+  changed, and no external font, image or colour-only cue was added.
+- The slide shortcut hint (`Click a number to jump. Keys: ← / → move, Home /
+  End jump, Esc closes.`) now hides as soon as the reader navigates a slide by
+  `←` / `→`, `Home` / `End`, **Previous / Next**, or an overview number. It
+  returns the next time the deck opens. All slide keys and buttons keep working
+  while the hint is hidden. This is webview-only presentation: no setting,
+  stored flag, command, file, network, token or credential access changed.
+- Fixed cramped text: the composer textarea is now 16px with a 110px minimum
+  height and larger padding, history chat titles are 14px and wrap instead of
+  being clipped in a widened 270px sidebar, and the active chat title is shown
+  large above the messages. Easy read explicitly enlarges the composer to 18px,
+  history titles to 16px and the current title to 22px. No behaviour, setting or
+  storage change; no new network, file, token or credential access.
+- Fixed **rename chat**: the pencil button is nested in a `.chat-actions` span,
+  so the inline editor now walks up to the containing `.chat-item` row before
+  replacing the title with an editable input. A behavioral harness test covers
+  that nested lookup.
+- Added **lock / unlock conversation**. A strict boolean `locked` on the chat
+  record is persisted in the same local history and normalized on load. When
+  locked, the webview disables the composer, Send, Explain, Clear, Continue and
+  topic chips and shows a labelled read-only bar with an unlock button. The
+  extension independently refuses `send`, `topic`, `explain`, `continue` and
+  `clearChat` for a locked active chat and posts a labelled notice. Search,
+  rename, export, slides and hints remain available. No command or setting was
+  added; no file, network, token or credential access was added.
+- Added three local chat-history actions in one rebuild: a **search box** over
+  chat titles and message text (match count, safe `<mark>` highlighting and `Esc`
+  to clear), an inline **rename** action (trimmed, capped at 80 characters, empty
+  rejected, only the `title` field changed) and an **MD** button that opens the
+  chat as an untitled Markdown document labelled `LOCAL CHAT EXPORT — offline
+  copy, not model output`. No manifest command or setting was added: still two
+  commands and three settings. No file, network, token or credential access was
+  added, and Easy read covers the new controls.
+- Added a **DevOps practice checklist of 100 explained items** to the bundled
+  hint sheet. The owner's numbering and titles are kept verbatim; each item has
+  an original explanation of what it means and why it helps, and the five
+  original groups are rendered as headings. It is static advice only: no command
+  is executed, no host setting changes, and nothing is fetched at runtime.
+- Added a **slide overview strip** and keyboard controls: numbered buttons with
+  message snippets jump straight to a slide and highlight the current one.
+  `←` / `→` step one slide, `Home` / `End` jump to the first or last, and `Esc`
+  closes the deck. Arrow keys still move the caret while typing in the composer,
+  and Easy read covers the new controls. No new network, file, token or
+  credential access.
+- Enriched the bundled offline hint sheet from public Stack Overflow questions:
+  stale-mid infinite loops and midpoint overflow, volume/subPath ConfigMap
+  propagation and Kustomize name hashes, CrashLoopBackOff exit-0 and OOMKilled
+  evidence plus `kubectl debug`, and the fact that a Python socket timeout is
+  between bytes rather than a total deadline. Added a **Study method and
+  evidence habits** section and credited the specific questions consulted. The
+  sheet is still static text opened as an untitled document: no runtime fetch,
+  no copied answers, and nothing written to disk.
+- Improved readability for glasses users: all body text, labels, names and code
+  now use the VS Code foreground colour instead of low-contrast cyan/green/
+  amber/red accents. Text is at least 14px with 1.6 line spacing, and active
+  state uses borders plus bold text rather than colour alone. Added an
+  **Easy read** header toggle for plain black-on-white, 16px, 1.75 line height
+  and 2px borders; the boolean preference is stored only in local `globalState`
+  under `aiChat.easyRead.v1`, defaults to false, and changes no VS Code setting
+  or adapter behaviour.
+- Added **Make slide**: the active chat gets a strict boolean `is_slide: true`
+  in local history, and a slide deck slides out from the **left edge** of the
+  installed extension while the chat stays in place. Each message is one slide
+  with **Previous / Next** and a **Close** button. While the flag is true, the
+  history sidebar shows a **slide on** toggle that turns slide mode off; the
+  composer button becomes **Slides open** and also closes the deck. Closing the
+  AI Chat Assistant now closes the slide deck with it and clears the flag, so
+  no deck reopens by itself. Messages are never removed or rewritten, and an
+  absent or non-boolean stored flag is
+  normalized to `false`. No file, network, command, token or credential access
+  was added.
+- Added a safe chat text style policy: `**bold**` renders as bold (for example
+  `**Identify the code**`), single backticks render as inline code, and triple
+  backticks render as preformatted code. All text is escaped before formatting,
+  so pasted code or errors cannot inject markup.
+- Added an **Explain** button in the composer and on answers containing
+  code/error text. It produces a labelled `OFFLINE DEVELOPER EXPLANATION`, with
+  what the code does, likely cause, developer checks and a safe next step. It is
+  deterministic offline text, persisted to local history, and never uses a
+  model, token, credential, command or network call.
+- Added OpenAI-style **chat history** with a local sidebar, **+ New chat**,
+  click-to-reload prior chats and a **trash icon** to delete a chat. History is
+  stored only in VS Code `ExtensionContext.globalState` under
+  `aiChat.history.v1` (`ai-chat-history/v1`): no file, no network, no token read.
+  User and final assistant turns are persisted; transient notices are not.
+  Replies carry `persisted: true` so the webview never duplicates a bubble.
+  Limits are 30 chats, 100 messages per chat, 4,000 characters per message and
+  8 hints; malformed or oversized stored data is normalized on load. Continuation
+  context is discarded on chat switch, deletion, New chat and Clear, so a stale
+  model context cannot leak into another conversation.
+- Expanded the bundled offline **Get Hints** sheet from 3 sections to 12 with
+  more than 80 distilled hints, plus inline hints on every topic chip and chat
+  reply. Sources (Stack Overflow, Kubernetes, SaltStack, Pulumi and Python
+  docs) are credited inside the sheet; the extension still makes no runtime web
+  call and all output remains labelled offline sample reference. Examples:
+  kubectl triage order and `--previous` logs, exit codes 1/137/143, the three
+  ConfigMap delivery paths and `subPath` inode freeze, checksum/config
+  annotations, overflow-safe binary search midpoint, BFS visited-on-enqueue,
+  `state.apply test=True`, Pulumi `Output.apply()` and bounded Python reads.
+- Truncated installed-model answers now offer **Continue / Cancel**. Ollama's
+  `done_reason: length` and returned `context` mark a reply as incomplete; the
+  webview shows a labelled bar, and **Continue** replays the context with a
+  short `Continue.` nudge so the same installed model finishes the answer.
+  **Cancel** discards it, and the context is cleared on a new question, Clear,
+  model toggle or panel close. Verified end-to-end: a truncated "The first ten
+  prime numbers are" continued to the full list of ten primes.
+- Fixed installed-model replies falling back offline on every request: the
+  120 s timeout was shorter than this host's ~150 s cold model load. Timeout
+  raised to 420 s, `num_predict` reduced to 48 and `num_ctx` to 512, and
+  `keep_alive: '30m'` added so follow-up chats stay fast.
+- Enabling the installed model now warms it in the background and posts
+  `LOCAL MODEL — ready` / `LOCAL MODEL — unavailable` notices; sending posts a
+  `LOCAL MODEL — waiting` notice. Failures are labelled
+  `LOCAL MODEL FALLBACK`, never as successful model output.
+- Topic chips now show a complete deterministic reference answer instead of a
+  "topic set" message. Algorithm questions get specific answers for binary
+  search, sliding window, BFS, DFS and dynamic programming.
+
+## 0.1.0
+
+- Initial local release.
+- Labelled offline chat (`ai-chat-snapshot/v1` context, `ai-chat-reply/v1`
+  answers) covering Kubernetes state, TypeScript/Pulumi, Python, shell,
+  YAML/Salt, algorithms and frameworks.
+- **Get Hints** button opens an untitled Markdown sheet with Algorithm, Other
+  and Frameworks sections; no disk write.
+- Optional loopback-only adapter to the already-installed Ollama model, off by
+  default, with `/api/tags` pre-flight so no model is downloaded.
+- No token reads, no credentials, no network by default.
+- Chat header toggle to select the installed loopback model or offline answers;
+  the badge shows the installed model name when active.
+- Two commands: `aiChat.open`, `aiChat.getHints`.

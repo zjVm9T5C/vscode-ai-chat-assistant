@@ -1,0 +1,918 @@
+'use strict';
+
+const crypto = require('crypto');
+const { OFFLINE_LABEL, TOPICS } = require('./chat-data');
+
+const STYLE = `
+:root { color-scheme: light dark; }
+body { margin:0; padding:14px; font-family: var(--vscode-font-family, sans-serif);
+  font-size: max(14px, var(--vscode-font-size, 14px)); line-height:1.6;
+  color: var(--vscode-foreground, #e6edf7);
+  background: var(--vscode-editor-background, #11182b); }
+h1 { font-size:22px; margin:0; }
+h2 { font-size:15px; letter-spacing:.05em; margin:0 0 8px;
+  color: var(--vscode-foreground, #e6edf7); }
+header { display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  border-bottom:2px solid var(--vscode-panel-border, #5a6685); padding-bottom:10px; margin-bottom:12px; }
+.badge { font-family: var(--vscode-editor-font-family, monospace); font-size:14px;
+  border:1px solid var(--vscode-panel-border, #5a6685);
+  color: var(--vscode-foreground, #e6edf7); padding:4px 7px; border-radius:3px;
+  background: var(--vscode-editorWidget-background, #18213a); }
+.note { color: var(--vscode-foreground, #e6edf7); font-size:14px; margin-bottom:10px; }
+.topics { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+button { font-family: var(--vscode-font-family, sans-serif); font-size:14px; cursor:pointer;
+  color: var(--vscode-button-foreground, #ffffff); background: var(--vscode-button-background, #2f6feb);
+  border:1px solid var(--vscode-contrastBorder, var(--vscode-panel-border, #5a6685));
+  border-radius:3px; padding:6px 10px; }
+button.secondary { color: var(--vscode-foreground, #e6edf7);
+  background: var(--vscode-button-secondaryBackground, #2a3a6b); }
+button.topic { font-size:14px; padding:6px 10px; }
+button.topic.active { border:2px solid var(--vscode-foreground, #e6edf7); font-weight:700; }
+#messages { border:1px solid var(--vscode-panel-border, #5a6685); border-radius:6px;
+  min-height:200px; max-height:380px; overflow:auto; padding:10px; margin-bottom:10px;
+  background: var(--vscode-editorWidget-background, #18213a); }
+.msg { margin-bottom:12px; font-size:14px; line-height:1.6; }
+.msg .who { font-weight:700; color: var(--vscode-foreground, #e6edf7); }
+.msg.assistant .who { font-style:italic; }
+.msg .label { display:inline-block; font-size:14px; margin-left:6px; padding:2px 6px;
+  color: var(--vscode-foreground, #e6edf7); background: var(--vscode-editorWidget-background, #18213a);
+  border:1px solid var(--vscode-panel-border, #5a6685); border-radius:3px; }
+.msg ul { margin:5px 0 0 20px; padding:0; }
+.msg strong { font-weight:700; color: var(--vscode-foreground, #e6edf7); }
+.msg pre { margin:7px 0; padding:8px; overflow:auto; border-radius:3px;
+  border:1px solid var(--vscode-panel-border, #5a6685);
+  background: var(--vscode-textCodeBlock-background, #0a0f22); }
+.msg code { padding:1px 3px; border-bottom:1px solid var(--vscode-panel-border, #5a6685); }
+button.explain { margin-top:7px; font-size:14px; padding:6px 10px;
+  border-color: var(--vscode-panel-border, #5a6685); color: var(--vscode-foreground, #e6edf7);
+  background: transparent; }
+.composer { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start; }
+.footer-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center;
+  border-top:2px solid var(--vscode-panel-border, #5a6685); padding-top:10px; margin-top:12px; }
+.footer-bar .note { margin-bottom:0; }
+textarea { flex:1 1 360px; min-height:110px; resize:vertical; font-family: var(--vscode-font-family, sans-serif);
+  font-size:16px; line-height:1.7; color: var(--vscode-foreground, #e6edf7);
+  background: var(--vscode-input-background, #18213a);
+  border:2px solid var(--vscode-panel-border, #5a6685); border-radius:3px; padding:12px; }
+section { border:1px solid var(--vscode-panel-border, #5a6685); border-radius:6px;
+  padding:10px; margin-top:10px; background: var(--vscode-editorWidget-background, #18213a); }
+code { font-family: var(--vscode-editor-font-family, monospace);
+  color: var(--vscode-foreground, #e6edf7); background: var(--vscode-textCodeBlock-background, #0a0f22); }
+.continue-bar { display:none; align-items:center; gap:8px; flex-wrap:wrap;
+  border:1px solid var(--vscode-panel-border, #5a6685); border-radius:4px; padding:8px; margin-bottom:10px;
+  background: var(--vscode-editorWidget-background, #18213a); }
+.continue-bar.visible { display:flex; }
+.continue-bar .note { margin:0; color: var(--vscode-foreground, #e6edf7); flex:1 1 240px; }
+.current-title { font-size:19px; line-height:1.4; margin:0 0 10px; font-weight:700;
+  word-break:break-word; color: var(--vscode-foreground, #e6edf7); }
+.workspace { display:grid; grid-template-columns:270px 1fr; gap:12px; align-items:start; }
+@media (max-width: 720px) { .workspace { grid-template-columns:1fr; } }
+.history-panel { border:1px solid var(--vscode-panel-border, #5a6685); border-radius:6px;
+  padding:9px; background: var(--vscode-editorWidget-background, #18213a); }
+.history-head { display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:8px; }
+.history-head h2 { margin:0; }
+#historyList { display:flex; flex-direction:column; gap:6px; max-height:440px; overflow:auto; }
+.chat-item { display:flex; align-items:center; gap:5px; flex-wrap:wrap; border:1px solid transparent;
+  border-radius:4px; padding:6px; }
+.chat-item.active { border:2px solid var(--vscode-foreground, #e6edf7);
+  background: var(--vscode-list-activeSelectionBackground, #23355f); }
+.chat-item.active .chat-select { font-weight:700; }
+.chat-select { flex:1 1 100%; min-width:0; text-align:left; overflow:visible;
+  text-overflow:clip; white-space:normal; word-break:break-word;
+  font-size:14px; line-height:1.45; padding:2px 0; }
+.chat-item .stamp { font-size:14px; color: var(--vscode-foreground, #e6edf7); }
+button.icon { padding:6px 9px; font-size:14px; border-color: var(--vscode-panel-border, #5a6685);
+  background:transparent; color: var(--vscode-foreground, #e6edf7); }
+.history-note { font-size:14px; color: var(--vscode-foreground, #e6edf7); margin-top:8px; }
+.history-search { width:100%; box-sizing:border-box; margin-bottom:6px; padding:8px 10px;
+  font-family: var(--vscode-font-family, sans-serif); font-size:14px; line-height:1.5;
+  color: var(--vscode-foreground, #e6edf7); background: var(--vscode-input-background, #18213a);
+  border:1px solid var(--vscode-panel-border, #5a6685); border-radius:3px; }
+#historyCount { margin:0 0 6px; }
+.chat-actions { display:flex; gap:3px; flex:0 0 auto; margin-left:auto; }
+.chat-item mark { color: var(--vscode-foreground, #e6edf7);
+  background: var(--vscode-editorWidget-background, #2a3a6b);
+  border-bottom:2px solid var(--vscode-foreground, #e6edf7); font-weight:700; }
+.rename-input { flex:1 1 100%; min-width:0; font-size:15px; padding:8px 10px;
+  font-family: var(--vscode-font-family, sans-serif); color: var(--vscode-foreground, #e6edf7);
+  background: var(--vscode-input-background, #18213a);
+  border:2px solid var(--vscode-foreground, #e6edf7); border-radius:3px; }
+.locked-bar { display:none; align-items:center; gap:8px; flex-wrap:wrap;
+  border:2px solid var(--vscode-foreground, #e6edf7); border-radius:4px;
+  padding:8px; margin-bottom:10px; font-size:14px;
+  color: var(--vscode-foreground, #e6edf7); background: var(--vscode-editorWidget-background, #18213a); }
+.locked-bar.visible { display:flex; }
+.locked-bar .note { margin:0; flex:1 1 240px; }
+button.icon[data-lock] { font-weight:700; }
+button:disabled { opacity:.5; cursor:not-allowed; }
+.chat-main { min-width:0; }
+.chat-item.slide-on { border:1px dashed var(--vscode-foreground, #e6edf7); }
+.chat-item.active.slide-on { border:2px dashed var(--vscode-foreground, #e6edf7); }
+button.slide-toggle { padding:5px 8px; font-size:14px;
+  border-color: var(--vscode-panel-border, #5a6685);
+  color: var(--vscode-foreground, #e6edf7); background:transparent; }
+button#makeSlide { border-color: var(--vscode-panel-border, #5a6685);
+  color: var(--vscode-foreground, #e6edf7); background:transparent; }
+button#makeSlide.on { border:2px solid var(--vscode-foreground, #e6edf7); font-weight:700; }
+/* Left slide-out deck: the chat stays in place while slides come in from the
+   left edge of the installed extension panel. */
+#slideDeck { position:fixed; top:0; left:0; bottom:0; width:min(360px, 88vw);
+  z-index:20; display:flex; flex-direction:column; padding:12px; overflow:auto;
+  transform:translateX(-105%); transition:transform .22s ease;
+  background: var(--vscode-editorWidget-background, #18213a);
+  border-right:2px solid var(--vscode-foreground, #e6edf7);
+  box-shadow:4px 0 18px rgba(0,0,0,.45); }
+body.slides-open #slideDeck { transform:translateX(0); }
+.slide-deck-head { display:flex; align-items:center; justify-content:space-between; gap:8px;
+  border-bottom:2px solid var(--vscode-panel-border, #5a6685); padding-bottom:8px; margin-bottom:10px; }
+.slide-deck-head h2 { margin:0; }
+.slide-overview { display:flex; gap:5px; overflow-x:auto; padding:2px 0 8px; margin-bottom:8px;
+  border-bottom:1px solid var(--vscode-panel-border, #5a6685); }
+.slide-overview button { flex:0 0 auto; display:flex; flex-direction:column; align-items:flex-start;
+  gap:4px; max-width:140px; min-height:64px; padding:8px 10px; font-size:14px; line-height:1.4;
+  background:transparent; color: var(--vscode-foreground, #e6edf7);
+  border:1px solid var(--vscode-panel-border, #5a6685); }
+.slide-overview button.current { border:2px solid var(--vscode-foreground, #e6edf7); font-weight:700; }
+.slide-overview .num { font-size:14px; font-weight:700; }
+.slide-overview .snippet { max-width:118px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.slide-hint { font-size:14px; margin-bottom:8px; color: var(--vscode-foreground, #e6edf7); }
+.slide-hint.hidden { display:none; }
+.slide-progress { height:8px; margin:0 0 14px; border:2px solid var(--vscode-foreground, #e6edf7);
+  background: var(--vscode-editor-background, #11182b); }
+.slide-progress > span { display:block; height:100%; width:0;
+  background: var(--vscode-foreground, #e6edf7); }
+.slide-content { flex:1 1 auto; font-size:18px; line-height:1.75; padding:18px 16px;
+  overflow:auto; max-width:78ch; border:2px solid var(--vscode-panel-border, #5a6685);
+  border-left:6px solid var(--vscode-foreground, #e6edf7); border-radius:4px;
+  background: var(--vscode-editor-background, #11182b); }
+.slide-content .who { display:block; font-size:16px; font-weight:700; margin-bottom:8px; }
+.slide-content .label { display:block; font-size:14px; margin:0 0 16px; padding-bottom:10px;
+  border-bottom:1px solid var(--vscode-panel-border, #5a6685); }
+.slide-content ul { margin:14px 0 0 24px; }
+.slide-content li { margin-bottom:8px; }
+.slide-controls { display:flex; align-items:center; gap:8px; flex-wrap:wrap;
+  border-top:2px solid var(--vscode-panel-border, #5a6685); padding-top:12px; margin-top:14px; }
+.slide-controls .note { margin:0; flex:1 1 auto; font-size:14px; font-weight:700; }
+body.slides-open .workspace { margin-left:min(360px, 88vw); }
+@media (max-width: 900px) { body.slides-open .workspace { margin-left:0; } }
+
+/* Plain black-on-white mode for readers who find coloured text tiring. */
+button#easyRead { border-color: var(--vscode-panel-border, #5a6685);
+  color: var(--vscode-foreground, #e6edf7); background:transparent; }
+button#easyRead[aria-pressed="true"] { border:2px solid var(--vscode-foreground, #e6edf7); font-weight:700; }
+body.easy-read { background:#ffffff; color:#000000; font-size:16px; line-height:1.75; }
+body.easy-read h1 { font-size:26px; }
+body.easy-read .current-title { font-size:22px; color:#000000; }
+body.easy-read textarea { font-size:18px; min-height:130px; }
+body.easy-read .chat-select { font-size:16px; }
+body.easy-read .history-search, body.easy-read .rename-input { font-size:16px; }
+body.easy-read .note, body.easy-read .history-note, body.easy-read .stamp,
+body.easy-read .badge, body.easy-read .msg .label { font-size:16px; }
+body.easy-read h1, body.easy-read h2, body.easy-read .note,
+body.easy-read .badge, body.easy-read .msg, body.easy-read .msg .who,
+body.easy-read .msg.assistant .who, body.easy-read .msg .label,
+body.easy-read .msg strong, body.easy-read code, body.easy-read .stamp,
+body.easy-read .history-note, body.easy-read .continue-bar .note,
+body.easy-read .slide-hint, body.easy-read .slide-overview .num,
+body.easy-read .slide-overview .snippet, body.easy-read .slide-content .who,
+body.easy-read .slide-content .label, body.easy-read .slide-controls .note,
+body.easy-read .chat-select, body.easy-read textarea, body.easy-read .history-search,
+body.easy-read .rename-input, body.easy-read mark, body.easy-read .locked-bar,
+body.easy-read .locked-bar .note { color:#000000; background:#ffffff; }
+body.easy-read .badge, body.easy-read #messages, body.easy-read .history-panel,
+body.easy-read section, body.easy-read #slideDeck, body.easy-read .slide-overview,
+body.easy-read .slide-content, body.easy-read .slide-controls, body.easy-read .continue-bar,
+body.easy-read .chat-item, body.easy-read .chat-item.active,
+body.easy-read .chat-item.slide-on, body.easy-read .chat-item.active.slide-on,
+body.easy-read textarea, body.easy-read .history-search, body.easy-read .rename-input,
+body.easy-read mark, body.easy-read .locked-bar, body.easy-read .footer-bar { border:2px solid #000000; background:#ffffff; }
+body.easy-read button, body.easy-read button.secondary, body.easy-read button.topic,
+body.easy-read button.explain, body.easy-read button.slide-toggle,
+body.easy-read button#makeSlide, body.easy-read button#makeSlide.on,
+body.easy-read button.icon, body.easy-read button#easyRead,
+body.easy-read button#slideClose, body.easy-read button#lockChat,
+body.easy-read button#unlockHere, body.easy-read button#footerOpen,
+body.easy-read button#footerReload, body.easy-read .slide-overview button,
+body.easy-read .slide-overview button.current,
+body.easy-read button#easyRead[aria-pressed="true"] {
+  color:#000000; background:#ffffff; border:2px solid #000000; font-size:16px; font-weight:700;
+}
+body.easy-read .slide-content { border-left:6px solid #000000; }
+body.easy-read .slide-progress { border:2px solid #000000; background:#ffffff; }
+body.easy-read .slide-progress > span { background:#000000; }
+body.easy-read .msg pre { color:#000000; background:#f2f2f2; border:1px solid #000000; }
+body.easy-read .msg code { color:#000000; border-bottom:1px solid #000000; }
+body.easy-read .msg.assistant .who { font-style:normal; }
+`;
+
+const SCRIPT = `
+(function () {
+  var initial = __INITIAL_JSON__;
+  var topics = __TOPICS_JSON__;
+  var initialHistory = __HISTORY_JSON__;
+  var easyRead = __EASY_READ_JSON__;
+  var vscode = (typeof acquireVsCodeApi === 'function') ? acquireVsCodeApi() : null;
+  var topic = 'kubernetes';
+  var modelActive = !!initial.modelActive;
+  var modelName = initial.modelName || '';
+  var tick = String.fromCharCode(96);
+  var explainSources = [];
+  var activeChatId = initialHistory && initialHistory.activeId ? initialHistory.activeId : '';
+  var slideActive = false;
+  var slideIndex = 0;
+  var slideMessages = [];
+  // Local history snapshot cached for search re-renders; search text itself is
+  // kept only in this webview and never persisted or sent anywhere except the
+  // actions it enables.
+  var currentHistory = initialHistory || { chats: [] };
+  var historySearch = '';
+  var activeLocked = false;
+  function esc(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/\\\"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function strongParts(value) {
+    var pieces = String(value).split('**');
+    var html = '';
+    for (var i = 0; i < pieces.length; i += 1) {
+      html += (i % 2 ? '<strong>' : '') + pieces[i] + (i % 2 ? '</strong>' : '');
+    }
+    return html;
+  }
+  function formatInline(value) {
+    var pieces = String(value).split(tick);
+    var html = '';
+    for (var i = 0; i < pieces.length; i += 1) {
+      var piece = strongParts(pieces[i]).split('\\n').join('<br>');
+      html += (i % 2 ? '<code>' : '') + piece + (i % 2 ? '</code>' : '');
+    }
+    return html;
+  }
+  function formatText(value) {
+    var escaped = esc(value);
+    var triple = tick + tick + tick;
+    var pieces = escaped.split(triple);
+    var html = '';
+    for (var i = 0; i < pieces.length; i += 1) {
+      if (i % 2) {
+        html += '<pre><code>' + pieces[i].trim() + '</code></pre>';
+      } else {
+        html += formatInline(pieces[i]);
+      }
+    }
+    return html;
+  }
+  function isExplainable(value) {
+    var lower = String(value || '').toLowerCase();
+    var markers = ['error', 'exception', 'traceback', 'failed', 'cannot',
+      'undefined', 'not defined', 'code', 'function', 'def ', 'class ',
+      'const ', 'import ', 'kubectl', 'npm ', 'pulumi', '=>', '{', '}'];
+    for (var i = 0; i < markers.length; i += 1) {
+      if (lower.includes(markers[i])) { return true; }
+    }
+    return false;
+  }
+  function post(type, payload) {
+    if (vscode) { vscode.postMessage(Object.assign({ type: type }, payload || {})); }
+  }
+  function applyBodyClasses() {
+    document.body.className = (easyRead ? 'easy-read ' : '') + (slideActive ? 'slides-open' : '');
+  }
+  function renderEasyRead() {
+    applyBodyClasses();
+    var button = document.getElementById('easyRead');
+    if (!button) { return; }
+    button.textContent = easyRead ? 'Easy read: on' : 'Easy read';
+    button.setAttribute('aria-pressed', easyRead ? 'true' : 'false');
+  }
+  function setContinue(visible) {
+    var bar = document.getElementById('continueBar');
+    if (bar) { bar.className = visible ? 'continue-bar visible' : 'continue-bar'; }
+  }
+  function add(role, text, label, hints) {
+    var box = document.createElement('div');
+    box.className = 'msg ' + role;
+    var who = role === 'user' ? 'You' : 'Assistant';
+    var html = '<span class="who">' + esc(who) + '</span>';
+    if (label) { html += '<span class="label">' + esc(label) + '</span>'; }
+    html += '<div>' + formatText(text) + '</div>';
+    if (hints && hints.length) {
+      html += '<ul>';
+      hints.forEach(function (hint) { html += '<li>' + esc(hint) + '</li>'; });
+      html += '</ul>';
+    }
+    var sourceIndex = explainSources.length;
+    explainSources.push(String(text == null ? '' : text));
+    if (role === 'assistant' && isExplainable(text)) {
+      html += '<button class="explain" data-explain="' + sourceIndex +
+        '" title="Explain this code or error with labelled offline developer notes">Explain</button>';
+    }
+    box.innerHTML = html;
+    var explainButton = box.querySelector('button.explain');
+    if (explainButton) {
+      explainButton.addEventListener('click', function () {
+        post('explain', { text: explainSources[sourceIndex] });
+      });
+    }
+    document.getElementById('messages').appendChild(box);
+    var area = document.getElementById('messages');
+    area.scrollTop = area.scrollHeight;
+  }
+  function activeFromHistory(state) {
+    var chats = state && Array.isArray(state.chats) ? state.chats : [];
+    for (var i = 0; i < chats.length; i += 1) {
+      if (chats[i].id === state.activeId) { return chats[i]; }
+    }
+    return null;
+  }
+  function renderSlideState(state) {
+    var active = activeFromHistory(state);
+    var wasActive = slideActive;
+    activeChatId = active ? active.id : '';
+    slideActive = !!(active && active.is_slide === true);
+    if (slideActive && !wasActive) { resetSlideHint(); }
+    applyBodyClasses();
+    var button = document.getElementById('makeSlide');
+    if (button) {
+      button.textContent = slideActive ? 'Slides open' : 'Make slide';
+      button.className = slideActive ? 'on' : 'secondary';
+      button.title = slideActive
+        ? 'Slide deck is open on the left; click to close it'
+        : 'Slide this chat out from the left';
+    }
+    renderSlideDeck(state);
+  }
+  // The overview strip is a row of numbered buttons built only from the local
+  // slide list. Clicking one jumps straight to that slide; the current button
+  // is highlighted so the reader always knows where they are.
+  function renderOverview() {
+    var bar = document.getElementById('slideOverview');
+    if (!bar) { return; }
+    if (!slideMessages.length) { bar.innerHTML = ''; return; }
+    bar.innerHTML = slideMessages.map(function (item, i) {
+      var snippet = String(item.text || '').replace(/\s+/g, ' ').trim().slice(0, 28);
+      if (!snippet) {
+        snippet = item.label || (item.role === 'user' ? 'You' : 'Assistant');
+      }
+      return '<button type="button" data-slide-index="' + i + '" title="' +
+        esc(String(item.text || '').slice(0, 120)) + '">' +
+        '<span class="num">' + (i + 1) + '</span>' +
+        '<span class="snippet">' + esc(snippet) + '</span>' +
+        '</button>';
+    }).join('');
+    Array.prototype.forEach.call(bar.querySelectorAll('button[data-slide-index]'),
+      function (button) {
+        button.addEventListener('click', function () {
+          hideSlideHint();
+          showSlide(parseInt(button.getAttribute('data-slide-index'), 10));
+        });
+      });
+    updateOverview();
+  }
+  function updateOverview() {
+    var bar = document.getElementById('slideOverview');
+    if (!bar) { return; }
+    var buttons = bar.querySelectorAll('button[data-slide-index]');
+    for (var i = 0; i < buttons.length; i += 1) {
+      if (i === slideIndex) { buttons[i].classList.add('current'); }
+      else { buttons[i].classList.remove('current'); }
+    }
+  }
+  // The shortcut line is teaching text. Once the reader actually navigates a
+  // slide it has served its purpose, so it is hidden until the deck is opened
+  // again. This never touches the slide keys themselves or any stored state.
+  function setSlideHintHidden(hidden) {
+    var hint = document.getElementById('slideHint');
+    if (!hint || !hint.classList) { return; }
+    if (hidden) { hint.classList.add('hidden'); }
+    else { hint.classList.remove('hidden'); }
+  }
+  function hideSlideHint() { setSlideHintHidden(true); }
+  function resetSlideHint() { setSlideHintHidden(false); }
+  // A thin high-contrast progress bar repeats the counter in a scannable form.
+  // It is derived from the current index and the local slide list only.
+  function updateSlideProgress() {
+    var total = slideMessages.length;
+    var fill = document.getElementById('slideProgressFill');
+    var bar = document.getElementById('slideProgress');
+    if (fill) { fill.style.width = (total ? (((slideIndex + 1) / total) * 100) : 0) + '%'; }
+    if (bar) {
+      // Keep now inside [min, max] even for an empty deck; a 0/0/0 range is
+      // valid, while 1/1/0 would report a value below the minimum.
+      bar.setAttribute('aria-valuemin', total ? '1' : '0');
+      bar.setAttribute('aria-valuemax', String(total));
+      bar.setAttribute('aria-valuenow', String(total ? slideIndex + 1 : 0));
+    }
+  }
+  function showSlide(index) {
+    var counter = document.getElementById('slideCounter');
+    var box = document.getElementById('slideContent');
+    if (!slideMessages.length) {
+      if (box) { box.textContent = 'No messages in this chat yet.'; }
+      if (counter) { counter.textContent = 'No slides'; }
+      updateOverview();
+      updateSlideProgress();
+      return;
+    }
+    slideIndex = Math.max(0, Math.min(index, slideMessages.length - 1));
+    updateOverview();
+    updateSlideProgress();
+    var item = slideMessages[slideIndex];
+    if (box) {
+      var html = '<div class="who">' +
+        esc(item.role === 'user' ? 'You' : 'Assistant') + '</div>';
+      if (item.label) { html += '<div class="label">' + esc(item.label) + '</div>'; }
+      html += '<div>' + formatText(item.text) + '</div>';
+      if (item.hints && item.hints.length) {
+        html += '<ul>';
+        item.hints.forEach(function (hint) { html += '<li>' + esc(hint) + '</li>'; });
+        html += '</ul>';
+      }
+      box.innerHTML = html;
+    }
+    if (counter) { counter.textContent = 'Slide ' + (slideIndex + 1) + ' / ' + slideMessages.length; }
+  }
+  function renderSlideDeck(state) {
+    var active = activeFromHistory(state);
+    var on = !!(active && active.is_slide === true);
+    slideMessages = [];
+    if (on && active && Array.isArray(active.messages)) {
+      active.messages.forEach(function (message) {
+        slideMessages.push({
+          role: message.role === 'user' ? 'user' : 'assistant',
+          text: String(message.text || ''),
+          label: String(message.label || ''),
+          hints: Array.isArray(message.hints) ? message.hints : []
+        });
+      });
+    }
+    renderOverview();
+    showSlide(0);
+  }
+  function renderMessagesFromHistory(state) {
+    var box = document.getElementById('messages');
+    box.innerHTML = '';
+    explainSources = [];
+    var active = activeFromHistory(state);
+    if (!active || !Array.isArray(active.messages)) { return; }
+    active.messages.forEach(function (message) {
+      add(message.role === 'user' ? 'user' : 'assistant',
+        message.text || '', message.label || '', message.hints || []);
+    });
+  }
+  // Search runs only over the local history snapshot already held in memory.
+  // It never reads a file, a network endpoint or a stored credential.
+  function matchesSearch(chat, query) {
+    if (!query) { return true; }
+    var needle = query.toLowerCase();
+    if (String(chat.title || '').toLowerCase().includes(needle)) { return true; }
+    var messages = Array.isArray(chat.messages) ? chat.messages : [];
+    for (var i = 0; i < messages.length; i += 1) {
+      if (String(messages[i].text || '').toLowerCase().includes(needle)) { return true; }
+      if (String(messages[i].label || '').toLowerCase().includes(needle)) { return true; }
+    }
+    return false;
+  }
+  // Highlight is applied to escaped slices, so a chat title containing HTML
+  // can never introduce markup while the matched text is marked.
+  function highlightTitle(value, query) {
+    var text = String(value == null ? '' : value);
+    if (!query) { return esc(text); }
+    var lower = text.toLowerCase();
+    var needle = query.toLowerCase();
+    var html = '';
+    var cursor = 0;
+    var at = lower.indexOf(needle);
+    while (at >= 0) {
+      html += esc(text.slice(cursor, at));
+      html += '<mark>' + esc(text.slice(at, at + needle.length)) + '</mark>';
+      cursor = at + needle.length;
+      at = lower.indexOf(needle, cursor);
+    }
+    return html + esc(text.slice(cursor));
+  }
+  // The action buttons live inside a nested .chat-actions span, so walk up to
+  // the containing chat row instead of assuming the button is a direct child.
+  function chatItemOf(button) {
+    var node = button;
+    while (node && node !== document.body) {
+      if (node.classList && node.classList.contains('chat-item')) { return node; }
+      node = node.parentNode;
+    }
+    return null;
+  }
+  function startRename(button) {
+    var id = button.getAttribute('data-rename');
+    var item = chatItemOf(button);
+    var select = item ? item.querySelector('button.chat-select') : null;
+    if (!select) { return; }
+    var input = document.createElement('input');
+    input.className = 'rename-input';
+    input.type = 'text';
+    input.maxLength = 80;
+    input.value = select.getAttribute('data-raw-title') || select.textContent;
+    input.setAttribute('aria-label', 'New chat title');
+    select.parentNode.replaceChild(input, select);
+    input.focus();
+    input.select();
+    var finished = false;
+    function finish(save) {
+      if (finished) { return; }
+      finished = true;
+      var value = input.value.trim();
+      if (save && value) { post('renameChat', { id: id, title: value }); }
+      else { renderHistory(currentHistory); }
+    }
+    input.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+      else if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', function () { finish(true); });
+  }
+  // Lock is read-only mode for the active conversation. It disables composer
+  // input, Send, Explain, Clear, Continue and topic chips, and shows a visible
+  // bar. Search, rename, export, slides and hints still work. The extension
+  // enforces the same rule so a stale webview cannot add turns either.
+  function applyLockState(state) {
+    var active = activeFromHistory(state);
+    activeLocked = !!(active && active.locked === true);
+    var currentTitle = document.getElementById('currentTitle');
+    if (currentTitle) {
+      currentTitle.textContent = active ? String(active.title || 'New chat') : 'New chat';
+    }
+    var prompt = document.getElementById('prompt');
+    if (prompt) {
+      prompt.disabled = activeLocked;
+      prompt.placeholder = activeLocked
+        ? 'Conversation locked — unlock to type'
+        : 'Ask about Kubernetes state, TypeScript, Python, algorithms, frameworks…';
+    }
+    ['send', 'explain', 'clear', 'continue', 'cancelContinue'].forEach(function (id) {
+      var element = document.getElementById(id);
+      if (element) { element.disabled = activeLocked; }
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('button.topic'), function (button) {
+      button.disabled = activeLocked;
+    });
+    var lockButton = document.getElementById('lockChat');
+    if (lockButton) {
+      lockButton.textContent = activeLocked ? 'Unlock chat' : 'Lock chat';
+      lockButton.title = activeLocked ? 'Unlock this conversation' : 'Lock this conversation (read only)';
+      lockButton.setAttribute('aria-pressed', activeLocked ? 'true' : 'false');
+    }
+    var bar = document.getElementById('lockedBar');
+    if (bar) { bar.className = activeLocked ? 'locked-bar visible' : 'locked-bar'; }
+  }
+  function renderHistory(state) {
+    var list = document.getElementById('historyList');
+    currentHistory = state || { chats: [] };
+    renderSlideState(currentHistory);
+    applyLockState(currentHistory);
+    var chats = Array.isArray(currentHistory.chats) ? currentHistory.chats : [];
+    var shown = chats.filter(function (chat) { return matchesSearch(chat, historySearch); });
+    var count = document.getElementById('historyCount');
+    if (count) {
+      count.textContent = historySearch
+        ? shown.length + ' of ' + chats.length + ' chats'
+        : chats.length + ' chats';
+    }
+    if (!shown.length) {
+      list.innerHTML = '<div class="history-note">' +
+        (chats.length ? 'No chats match this search.' : 'No chats yet. Use + New chat.') + '</div>';
+      return;
+    }
+    list.innerHTML = shown.map(function (chat) {
+      var active = chat.id === state.activeId;
+      var isSlide = chat.is_slide === true;
+      var isLocked = chat.locked === true;
+      var title = String(chat.title || 'New chat');
+      var stamp = String(chat.updatedAt || '').slice(11, 16);
+      var toggle = isSlide
+        ? '<button class="slide-toggle" data-slide="' + esc(chat.id) +
+          '" aria-pressed="true" title="Slide mode on — click to turn off">slide on</button>'
+        : '';
+      return '<div class="chat-item' + (active ? ' active' : '') +
+          (isSlide ? ' slide-on' : '') + '">' +
+        '<button class="chat-select secondary" data-chat="' + esc(chat.id) +
+          '" data-raw-title="' + esc(title) + '" title="' + esc(title) + '">' +
+          highlightTitle(title, historySearch) + '</button>' +
+        toggle +
+        '<span class="stamp">' + esc(stamp) + '</span>' +
+        '<span class="chat-actions">' +
+        '<button class="icon" data-rename="' + esc(chat.id) +
+          '" aria-label="Rename chat" title="Rename chat">✎</button>' +
+        '<button class="icon" data-export="' + esc(chat.id) +
+          '" aria-label="Open chat as Markdown" title="Open as untitled Markdown">MD</button>' +
+        '<button class="icon" data-lock="' + esc(chat.id) +
+          '" aria-label="' + (isLocked ? 'Unlock conversation' : 'Lock conversation') +
+          '" title="' + (isLocked ? 'Unlock conversation' : 'Lock conversation (read only)') +
+          '">' + (isLocked ? '🔓' : '🔒') + '</button>' +
+        '<button class="icon" data-delete="' + esc(chat.id) +
+          '" aria-label="Delete chat" title="Delete chat">🗑</button>' +
+        '</span>' +
+        '</div>';
+    }).join('');
+    Array.prototype.forEach.call(list.querySelectorAll('button.chat-select'), function (button) {
+      button.addEventListener('click', function () {
+        post('selectChat', { id: button.getAttribute('data-chat') });
+      });
+    });
+    Array.prototype.forEach.call(list.querySelectorAll('button[data-delete]'), function (button) {
+      button.addEventListener('click', function () {
+        post('deleteChat', { id: button.getAttribute('data-delete') });
+      });
+    });
+    Array.prototype.forEach.call(list.querySelectorAll('button[data-slide]'), function (button) {
+      button.addEventListener('click', function () {
+        post('toggleSlide', { id: button.getAttribute('data-slide') });
+      });
+    });
+    Array.prototype.forEach.call(list.querySelectorAll('button[data-rename]'), function (button) {
+      button.addEventListener('click', function () { startRename(button); });
+    });
+    Array.prototype.forEach.call(list.querySelectorAll('button[data-export]'), function (button) {
+      button.addEventListener('click', function () {
+        post('exportChat', { id: button.getAttribute('data-export') });
+      });
+    });
+    Array.prototype.forEach.call(list.querySelectorAll('button[data-lock]'), function (button) {
+      button.addEventListener('click', function () {
+        post('toggleLock', { id: button.getAttribute('data-lock') });
+      });
+    });
+  }
+  function renderModel() {
+    var short = String(modelName || '').split('/').pop();
+    document.getElementById('badge').textContent = modelActive
+      ? 'LOCAL MODEL — ' + short
+      : 'OFFLINE SAMPLE — not a live model';
+    document.getElementById('modelToggle').textContent = modelActive
+      ? 'Use offline answers'
+      : 'Use installed model';
+    document.getElementById('modelNote').textContent = modelActive
+      ? 'Installed model selected. ' + short + ' via loopback only; /api/tags is checked before each chat. This host is slow: a cold reply may take several minutes.'
+      : 'Offline answers selected. No model is contacted until you click Use installed model.';
+  }
+  function renderTopics() {
+    document.getElementById('topics').innerHTML = topics.map(function (item) {
+      return '<button class="topic' + (item.id === topic ? ' active' : '') + '" data-topic="' +
+        esc(item.id) + '">' + esc(item.label) + '</button>';
+    }).join('');
+    Array.prototype.forEach.call(document.querySelectorAll('button.topic'), function (button) {
+      button.addEventListener('click', function () {
+        if (activeLocked) { return; }
+        topic = button.getAttribute('data-topic');
+        renderTopics();
+        setContinue(false);
+        post('topic', { topic: topic });
+      });
+    });
+  }
+  function renderContext(state) {
+    var k = state.kubernetes || {};
+    document.getElementById('context').innerHTML =
+      '<div><code>' + esc(k.cluster || '') + '</code></div>' +
+      '<div>Namespace <code>' + esc(k.namespace || '') + '</code> · Deployment <code>' + esc(k.deployment || '') + '</code></div>' +
+      '<div>Stack <code>' + esc(k.stack || '') + '</code> · Project <code>' + esc(k.project || '') + '</code></div>' +
+      '<div class="note">' + esc(k.gotcha || '') + '</div>';
+    document.getElementById('meta').textContent =
+      'Source: ' + (state.source || 'sample') + '. ' + (state.label || '') +
+      '. Updated ' + (state.updatedAt || 'unknown') + '.';
+    modelActive = !!state.modelActive;
+    if (typeof state.modelName === 'string') { modelName = state.modelName; }
+    renderModel();
+  }
+  document.getElementById('send').addEventListener('click', function () {
+    if (activeLocked) { return; }
+    var input = document.getElementById('prompt');
+    var message = input.value.trim();
+    if (!message) { return; }
+    add('user', message, '', []);
+    input.value = '';
+    setContinue(false);
+    post('send', { message: message, topic: topic });
+  });
+  document.getElementById('hints').addEventListener('click', function () { post('getHints'); });
+  document.getElementById('footerOpen').addEventListener('click', function () { post('openChat'); });
+  document.getElementById('footerReload').addEventListener('click', function () { post('reloadWindow'); });
+  document.getElementById('easyRead').addEventListener('click', function () {
+    easyRead = !easyRead;
+    renderEasyRead();
+    post('easyRead', { enabled: easyRead });
+  });
+  document.getElementById('explain').addEventListener('click', function () {
+    if (activeLocked) { return; }
+    var text = document.getElementById('prompt').value.trim();
+    if (!text) { return; }
+    setContinue(false);
+    post('explain', { text: text });
+  });
+  document.getElementById('modelToggle').addEventListener('click', function () {
+    post('toggleModel', { enabled: !modelActive });
+  });
+  document.getElementById('continue').addEventListener('click', function () {
+    setContinue(false);
+    post('continue');
+  });
+  document.getElementById('cancelContinue').addEventListener('click', function () {
+    setContinue(false);
+    post('cancelContinue');
+  });
+  document.getElementById('clear').addEventListener('click', function () {
+    setContinue(false);
+    post('clearChat');
+  });
+  document.getElementById('lockChat').addEventListener('click', function () {
+    setContinue(false);
+    post('toggleLock', { id: activeChatId });
+  });
+  document.getElementById('unlockHere').addEventListener('click', function () {
+    post('toggleLock', { id: activeChatId });
+  });
+  document.getElementById('newChat').addEventListener('click', function () {
+    setContinue(false);
+    post('newChat');
+  });
+  document.getElementById('chatSearch').addEventListener('input', function (event) {
+    historySearch = event.target.value || '';
+    renderHistory(currentHistory);
+  });
+  document.getElementById('makeSlide').addEventListener('click', function () {
+    setContinue(false);
+    if (slideActive) { post('toggleSlide', { id: activeChatId }); }
+    else { post('makeSlide'); }
+  });
+  document.getElementById('slidePrev').addEventListener('click', function () {
+    hideSlideHint();
+    showSlide(slideIndex - 1);
+  });
+  document.getElementById('slideNext').addEventListener('click', function () {
+    hideSlideHint();
+    showSlide(slideIndex + 1);
+  });
+  document.getElementById('slideClose').addEventListener('click', function () {
+    if (slideActive) { post('toggleSlide', { id: activeChatId }); }
+  });
+  // Keyboard controls work only while the deck is open, and never while the
+  // reader is typing in the composer so arrow keys still move the caret.
+  document.addEventListener('keydown', function (event) {
+    var search = document.getElementById('chatSearch');
+    if (event.key === 'Escape' && search && document.activeElement === search && search.value) {
+      event.preventDefault();
+      search.value = '';
+      historySearch = '';
+      renderHistory(currentHistory);
+      return;
+    }
+    if (!slideActive) { return; }
+    var tag = event.target && event.target.tagName
+      ? String(event.target.tagName).toUpperCase() : '';
+    if (tag === 'TEXTAREA' || tag === 'INPUT') { return; }
+    if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      hideSlideHint();
+      showSlide(slideIndex + 1);
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      hideSlideHint();
+      showSlide(slideIndex - 1);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      hideSlideHint();
+      showSlide(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      hideSlideHint();
+      showSlide(slideMessages.length - 1);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      post('toggleSlide', { id: activeChatId });
+    }
+  });
+  window.addEventListener('message', function (event) {
+    var message = event.data;
+    if (!message) { return; }
+    if (message.type === 'snapshot') {
+      renderContext(message.state || {});
+    } else if (message.type === 'history') {
+      renderHistory(message.history || {});
+      renderMessagesFromHistory(message.history || {});
+    } else if (message.type === 'reply') {
+      var reply = message.reply || {};
+      if (message.persisted !== true) {
+        add('assistant', reply.answer || '', reply.label || '', reply.hints || []);
+      }
+      setContinue(!!reply.continueAvailable);
+    } else if (message.type === 'notice') {
+      add('assistant', message.answer || '', message.label || '', message.hints || []);
+    } else if (message.type === 'clearContinue') {
+      setContinue(false);
+    } else if (message.type === 'easyReadState') {
+      easyRead = message.enabled === true;
+      renderEasyRead();
+    }
+  });
+  renderEasyRead();
+  renderTopics();
+  renderContext(initial);
+  renderHistory(initialHistory);
+  renderMessagesFromHistory(initialHistory);
+})();
+`;
+
+function jsonForScript(value) {
+    return JSON.stringify(value)
+        .replace(/</g, '\\u003c')
+        .replace(/>/g, '\\u003e')
+        .replace(/&/g, '\\u0026')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029');
+}
+
+function renderChatHtml(state, cspSource, history, easyRead) {
+    const nonce = crypto.randomBytes(16).toString('base64');
+    const source = typeof cspSource === 'string' && cspSource
+        ? cspSource
+        : 'vscode-webview-resource:';
+    const csp = "default-src 'none'; img-src " + source + " data:; style-src 'nonce-" + nonce +
+        "'; script-src 'nonce-" + nonce + "';";
+    const initialHistory = history || { activeId: '', chats: [] };
+    const script = SCRIPT
+        .replace('__INITIAL_JSON__', jsonForScript(state))
+        .replace('__TOPICS_JSON__', jsonForScript(TOPICS))
+        .replace('__HISTORY_JSON__', jsonForScript(initialHistory))
+        .replace('__EASY_READ_JSON__', easyRead === true ? 'true' : 'false');
+    return [
+        '<!DOCTYPE html>',
+        '<html lang="en">',
+        '<head>',
+        '<meta charset="UTF-8">',
+        '<meta http-equiv="Content-Security-Policy" content="' + csp + '">',
+        '<title>AI Chat Assistant</title>',
+        '<style nonce="' + nonce + '">' + STYLE + '</style>',
+        '</head>',
+        '<body>',
+        '<header><h1>AI Chat Assistant</h1><span class="badge" id="badge">' + escHtml(OFFLINE_LABEL) + '</span><button id="modelToggle" class="secondary">Use installed model</button><button id="easyRead" aria-pressed="false" title="Plain high-contrast text, larger and without coloured labels">Easy read</button></header>',
+        '<aside id="slideDeck" aria-label="Slide deck">',
+        '<div class="slide-deck-head"><h2>SLIDES</h2><button id="slideClose" class="secondary" title="Close the slide deck">Close</button></div>',
+        '<div id="slideHint" class="slide-hint">Click a number to jump. Keys: ← / → move, Home / End jump, Esc closes.</div>',
+        '<div id="slideOverview" class="slide-overview" aria-label="Slide overview"></div>',
+        '<div id="slideProgress" class="slide-progress" role="progressbar" aria-label="Slide progress" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><span id="slideProgressFill"></span></div>',
+        '<div id="slideContent" class="slide-content"></div>',
+        '<div class="slide-controls">',
+        '<button id="slidePrev" class="secondary" title="Previous slide">Previous</button>',
+        '<span id="slideCounter" class="note"></span>',
+        '<button id="slideNext" class="secondary" title="Next slide">Next</button>',
+        '</div>',
+        '</aside>',
+        '<div class="workspace">',
+        '<aside class="history-panel">',
+        '<div class="history-head"><h2>CHAT HISTORY</h2><button id="newChat" title="Start a new chat">+ New chat</button></div>',
+        '<input id="chatSearch" class="history-search" type="search" placeholder="Search chats or answers…" aria-label="Search local chats" autocomplete="off">',
+        '<div id="historyCount" class="history-note" aria-live="polite"></div>',
+        '<div id="historyList"></div>',
+        '<div class="history-note">Stored locally in VS Code only. No network, files or tokens.</div>',
+        '</aside>',
+        '<main class="chat-main">',
+        '<h2 id="currentTitle" class="current-title"></h2>',
+        '<div id="meta" class="note"></div>',
+        '<div id="modelNote" class="note"></div>',
+        '<div class="topics" id="topics"></div>',
+        '<div id="messages"></div>',
+        '<div class="continue-bar" id="continueBar">',
+        '<span class="note">The installed model stopped before finishing this answer. Continue to let it finish, or cancel to discard the continuation.</span>',
+        '<button id="continue">Continue</button>',
+        '<button id="cancelContinue" class="secondary">Cancel</button>',
+        '</div>',
+        '<div id="lockedBar" class="locked-bar" role="status"><span class="note">🔒 This conversation is locked. New messages are disabled; unlock to resume.</span><button id="unlockHere" class="secondary">Unlock conversation</button></div>',
+        '<div class="composer">',
+        '<textarea id="prompt" placeholder="Ask about Kubernetes state, TypeScript, Python, algorithms, frameworks…"></textarea>',
+        '<button id="send">Send</button>',
+        '<button id="hints" class="secondary">Get Hints</button>',
+        '<button id="explain" class="secondary" title="Explain pasted code or an error offline">Explain</button>',
+        '<button id="makeSlide" class="secondary" title="Slide this chat out from the left">Make slide</button>',
+        '<button id="lockChat" class="secondary" aria-pressed="false" title="Lock this conversation (read only)">Lock chat</button>',
+        '<button id="clear" class="secondary">Clear</button>',
+        '</div>',
+        '<section><h2>LOCAL CONTEXT (SAMPLE)</h2><div id="context"></div></section>',
+        '</main>',
+        '</div>',
+        '<footer class="footer-bar">',
+        '<span class="note">Commands: <code>aiChat.open</code> / <code>aichat.open</code>. Local state reloads on startup; use Reload VS Code after a tools restart.</span>',
+        '<button id="footerOpen" class="secondary" title="Focus or reopen the AI Chat Assistant panel">Open AI Chat</button>',
+        '<button id="footerReload" class="secondary" title="Reload the VS Code window">Reload VS Code</button>',
+        '</footer>',
+        '<script nonce="' + nonce + '">' + script + '</script>',
+        '</body>',
+        '</html>'
+    ].join('\n');
+}
+
+function escHtml(value) {
+    return String(value == null ? '' : value)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+module.exports = { renderChatHtml, jsonForScript, escHtml };

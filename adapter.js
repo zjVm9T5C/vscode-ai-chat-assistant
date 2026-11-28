@@ -1,0 +1,308 @@
+'use strict';
+
+// Optional loopback-only AI adapter for the already-installed local Ollama
+// model (the same endpoint used by ~/ai-notes/ask-ollama-pillars.py).
+//
+// Safety properties:
+//   - disabled by default; no request is made unless aiChat.adapter.enabled is true
+//   - host must be 127.0.0.1, localhost or ::1; plain http only
+//   - unprivileged port only; bounded timeout, request and response sizes
+//   - /api/tags is checked first, so a missing model FAILS CLOSED instead of
+//     causing Ollama to download one
+//   - this module never reads the Salt bridge token, any credential, Pulumi
+//     state, cluster state, or any file, and sends no authorization header
+
+const http = require('http');
+const { REPLY_SCHEMA, OFFLINE_LABEL } = require('./chat-data');
+
+const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
+const MODEL = 'hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M';
+// This host is CPU-only and heavily loaded: a cold model load measured ~150 s
+// and warm generation ~0.8 s/token. A short timeout made every cold request
+// fall back to offline, so allow enough time for a cold load plus a short answer.
+const DEFAULT_TIMEOUT_MS = 420000;
+const DEFAULT_MAX_BYTES = 262144;
+const MAX_PROMPT_BYTES = 8000;
+const MAX_ANSWER_CHARS = 4000;
+const NUM_PREDICT = 48;
+const NUM_CTX = 512;
+
+function isLoopback(host) {
+    return typeof host === 'string' && ALLOWED_HOSTS.has(host.trim().toLowerCase());
+}
+
+function validateReply(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error('reply must be a JSON object');
+    }
+    if (value.schema !== REPLY_SCHEMA) {
+        throw new Error('unexpected reply schema: ' + String(value.schema));
+    }
+    if (typeof value.answer !== 'string' || value.answer.length === 0) {
+        throw new Error('reply answer must be a non-empty string');
+    }
+    if ('hints' in value && !Array.isArray(value.hints)) {
+        throw new Error('reply hints must be an array');
+    }
+    return value;
+}
+
+function checkOptions(config) {
+    const options = config || {};
+    const host = options.host === undefined ? '127.0.0.1' : options.host;
+    const port = options.port === undefined ? 11434 : Number(options.port);
+    const timeoutMs = Number(options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs);
+    const maxBytes = Number(options.maxBytes === undefined ? DEFAULT_MAX_BYTES : options.maxBytes);
+    if (!isLoopback(host)) {
+        throw new Error('adapter host must be 127.0.0.1, localhost or ::1');
+    }
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+        throw new Error('adapter port must be an unprivileged integer from 1024 to 65535');
+    }
+    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || !Number.isFinite(maxBytes) || maxBytes <= 0) {
+        throw new Error('invalid adapter timeout or size limit');
+    }
+    return { host: host.trim().toLowerCase(), port, timeoutMs, maxBytes };
+}
+
+function checkPath(path) {
+    if (typeof path !== 'string' || !/^\/[A-Za-z0-9/_-]*$/.test(path)) {
+        throw new Error('adapter path must be a simple absolute path');
+    }
+    return path;
+}
+
+function getJson(checked, path) {
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        function fail(message) {
+            if (!settled) { settled = true; reject(new Error(message)); }
+        }
+
+        const target = {
+            host: checked.host,
+            port: checked.port,
+            path: checkPath(path),
+            method: 'GET',
+            timeout: checked.timeoutMs,
+            headers: { Accept: 'application/json' }
+        };
+        const call = http.request(target, (response) => {
+            if (response.statusCode !== 200) {
+                response.resume();
+                fail('local model returned HTTP ' + response.statusCode);
+                return;
+            }
+            const chunks = [];
+            let size = 0;
+            response.on('data', (chunk) => {
+                size += chunk.length;
+                if (size > checked.maxBytes) {
+                    response.destroy();
+                    fail('local model response exceeded size limit');
+                    return;
+                }
+                chunks.push(chunk);
+            });
+            response.on('end', () => {
+                try {
+                    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+                    if (!settled) { settled = true; resolve(value); }
+                } catch (error) {
+                    fail('invalid local model response: ' + error.message);
+                }
+            });
+            response.on('error', (error) => fail('local model response error: ' + error.message));
+        });
+        call.on('timeout', () => call.destroy(new Error('local model timeout')));
+        call.on('error', (error) => fail('local model request error: ' + error.message));
+        call.end();
+    });
+}
+
+function postJson(checked, path, payload) {
+    const body = Buffer.from(JSON.stringify(payload), 'utf8');
+    if (body.length > MAX_PROMPT_BYTES) {
+        return Promise.reject(new Error('prompt exceeded size limit'));
+    }
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        function fail(message) {
+            if (!settled) { settled = true; reject(new Error(message)); }
+        }
+
+        const target = {
+            host: checked.host,
+            port: checked.port,
+            path: checkPath(path),
+            method: 'POST',
+            timeout: checked.timeoutMs,
+            headers: {
+                Accept: 'application/json',
+                'Content-Type': 'application/json',
+                'Content-Length': body.length
+            }
+        };
+        const call = http.request(target, (response) => {
+            if (response.statusCode !== 200) {
+                response.resume();
+                fail('local model returned HTTP ' + response.statusCode);
+                return;
+            }
+            const chunks = [];
+            let size = 0;
+            response.on('data', (chunk) => {
+                size += chunk.length;
+                if (size > checked.maxBytes) {
+                    response.destroy();
+                    fail('local model response exceeded size limit');
+                    return;
+                }
+                chunks.push(chunk);
+            });
+            response.on('end', () => {
+                try {
+                    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+                    if (!settled) { settled = true; resolve(value); }
+                } catch (error) {
+                    fail('invalid local model response: ' + error.message);
+                }
+            });
+            response.on('error', (error) => fail('local model response error: ' + error.message));
+        });
+        call.on('timeout', () => call.destroy(new Error('local model timeout')));
+        call.on('error', (error) => fail('local model request error: ' + error.message));
+        call.write(body);
+        call.end();
+    });
+}
+
+// Refuse to ask a model that is not already present. This prevents Ollama from
+// downloading a model on demand, which is explicitly out of scope.
+async function ensureModelInstalled(checked) {
+    const tags = await getJson(checked, '/api/tags');
+    const models = Array.isArray(tags.models) ? tags.models : [];
+    const found = models.some((entry) => entry && (entry.name === MODEL || entry.model === MODEL));
+    if (!found) {
+        throw new Error('local model is not installed; no download was attempted');
+    }
+    return true;
+}
+
+// Load the already-installed model ahead of the first real question, so the
+// chat is not stuck behind a ~150 s cold load. Still fails closed if the model
+// is absent; it never asks Ollama to download anything.
+async function warmModel(options) {
+    const checked = checkOptions(options);
+    await ensureModelInstalled(checked);
+    await postJson(checked, '/api/generate', {
+        model: MODEL,
+        prompt: 'Reply with exactly: OK',
+        stream: false,
+        keep_alive: '30m',
+        options: { temperature: 0, num_predict: 1, num_ctx: 64 }
+    });
+    return true;
+}
+
+function buildPrompt(message, topic) {
+    return [
+        'You are a short, careful assistant for a local hardened host.',
+        'Topic: ' + String(topic || 'general') + '.',
+        'Answer in at most five short lines. No credentials, no network instructions, no code execution.',
+        'Question: ' + String(message || '').slice(0, 2000),
+        'Answer:'
+    ].join('\n');
+}
+
+// Ollama reports done_reason "length" when it stopped at num_predict, and
+// returns a context token list that can be replayed to continue generation.
+function continuationState(result) {
+    const context = Array.isArray(result.context) ? result.context.slice(-NUM_CTX) : [];
+    const truncated = result.done_reason === 'length'
+        || (Number.isFinite(result.eval_count) && result.eval_count >= NUM_PREDICT);
+    return { context, truncated };
+}
+
+async function sendChat(options, message, topic) {
+    const checked = checkOptions(options);
+    await ensureModelInstalled(checked);
+
+    const result = await postJson(checked, '/api/generate', {
+        model: MODEL,
+        prompt: buildPrompt(message, topic),
+        stream: false,
+        keep_alive: '30m',
+        options: { temperature: 0, num_predict: NUM_PREDICT, num_ctx: NUM_CTX }
+    });
+
+    if (typeof result.response !== 'string' || result.response.trim().length === 0) {
+        throw new Error('local model returned an empty answer');
+    }
+
+    const state = continuationState(result);
+    return validateReply({
+        schema: REPLY_SCHEMA,
+        source: 'local-ollama',
+        label: 'LOCAL MODEL — ' + MODEL,
+        offlineLabel: OFFLINE_LABEL,
+        topic: String(topic || 'general'),
+        answer: result.response.trim().slice(0, MAX_ANSWER_CHARS),
+        hints: [' LOCAL MODEL OUTPUT — verify against host evidence before acting.'],
+        truncated: state.truncated,
+        context: state.truncated ? state.context : []
+    });
+}
+
+// Continue a truncated answer by replaying Ollama's context with no new prompt.
+// This is still the same installed model on loopback; no new model is loaded.
+async function continueChat(options, context, topic) {
+    const checked = checkOptions(options);
+    if (!Array.isArray(context) || context.length === 0) {
+        throw new Error('no continuation context available');
+    }
+    await ensureModelInstalled(checked);
+
+    // An empty prompt is ignored by Ollama and returns an empty answer. A
+    // short neutral nudge with the replayed context makes it continue the
+    // previous answer instead of starting a new one.
+    const result = await postJson(checked, '/api/generate', {
+        model: MODEL,
+        prompt: 'Continue.',
+        context: context.slice(-NUM_CTX),
+        stream: false,
+        keep_alive: '30m',
+        options: { temperature: 0, num_predict: NUM_PREDICT, num_ctx: NUM_CTX }
+    });
+
+    if (typeof result.response !== 'string' || result.response.trim().length === 0) {
+        throw new Error('local model returned an empty continuation');
+    }
+
+    const state = continuationState(result);
+    return validateReply({
+        schema: REPLY_SCHEMA,
+        source: 'local-ollama',
+        label: 'LOCAL MODEL — continued',
+        offlineLabel: OFFLINE_LABEL,
+        topic: String(topic || 'general'),
+        answer: result.response.trim().slice(0, MAX_ANSWER_CHARS),
+        hints: [' LOCAL MODEL CONTINUATION — verify against host evidence before acting.'],
+        truncated: state.truncated,
+        context: state.truncated ? state.context : []
+    });
+}
+
+module.exports = {
+    MODEL,
+    REPLY_SCHEMA,
+    ALLOWED_HOSTS: Array.from(ALLOWED_HOSTS),
+    DEFAULT_TIMEOUT_MS,
+    isLoopback,
+    validateReply,
+    ensureModelInstalled,
+    warmModel,
+    sendChat,
+    continueChat,
+    continuationState
+};

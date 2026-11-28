@@ -1,0 +1,89 @@
+{
+  "name": "ai-chat-assistant",
+  "displayName": "AI Chat Assistant (Local / Offline)",
+  "description": "Local chat with clearly-labelled offline answers about Kubernetes state and programming languages, plus a Get Hints button for algorithms, general programming and frameworks. Optional loopback-only adapter; no tokens.",
+  "version": "0.1.0",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "ai",
+    "chat",
+    "kubernetes",
+    "algorithms",
+    "frameworks",
+    "pulumi",
+    "ops"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onCommand:aiChat.open",
+    "onCommand:aiChat.getHints",
+    "onCommand:aichat.open",
+    "onCommand:aichat.getHints",
+    "onCommand:aiChat.reloadWindow",
+    "onCommand:aichat.reloadWindow"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "aiChat.open",
+        "title": "Open AI Chat Assistant",
+        "category": "AI Chat"
+      },
+      {
+        "command": "aiChat.getHints",
+        "title": "Get Hints (Algorithm / Other / Frameworks)",
+        "category": "AI Chat"
+      },
+      {
+        "command": "aichat.open",
+        "title": "Open AI Chat Assistant (lowercase alias)",
+        "category": "AI Chat"
+      },
+      {
+        "command": "aichat.getHints",
+        "title": "Get Hints (lowercase alias)",
+        "category": "AI Chat"
+      },
+      {
+        "command": "aiChat.reloadWindow",
+        "title": "Reload AI Chat Assistant Window",
+        "category": "AI Chat"
+      },
+      {
+        "command": "aichat.reloadWindow",
+        "title": "Reload AI Chat Assistant Window (lowercase alias)",
+        "category": "AI Chat"
+      }
+    ],
+    "configuration": {
+      "title": "AI Chat Assistant",
+      "properties": {
+        "aiChat.adapter.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt in to the already-installed loopback Ollama model. Keep off for clearly-labelled offline answers. No token is read or sent, and no model is downloaded."
+        },
+        "aiChat.adapter.host": {
+          "type": "string",
+          "default": "127.0.0.1",
+          "description": "Loopback host only: 127.0.0.1, localhost or ::1. No other host is accepted."
+        },
+        "aiChat.adapter.port": {
+          "type": "number",
+          "default": 11434,
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "Unprivileged loopback port for the already-installed Ollama model (same endpoint as ~/ai-notes/ask-ollama-pillars.py)."
+        }
+      }
+    }
+  }
+}

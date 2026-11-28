@@ -1,0 +1,10 @@
+build/
+node_modules/
+/build/
+__pycache__/
+*.vsix
+*.sha256
+.env
+*.log
+.DS_Store
+*.swp
