@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.1
+
+- Fixed the **Continue** button for truncated loopback-model replies. The
+  extension posted reply fields at the top level of the webview message, but
+  the webview read `message.reply`, so `continueAvailable` was always lost and
+  the Continue bar never appeared. Replies now use the documented
+  `{ type: 'reply', persisted: true, reply }` shape.
+- Continue remains opt-in by nature: it only appears after a truncated
+  `LOCAL MODEL` reply with Ollama context. Offline sample answers and disabled
+  adapters still have no Continue action, by design.
+
 ## 0.1.0 (local rebuild — same version, not republished)
 
 - Fixed `aichat.open` being reported as a missing command. The registered ID was

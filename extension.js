@@ -573,7 +573,7 @@ async function answerMessage(message, topic) {
     if (currentPanel) {
         // The assistant message is already in history; the webview only needs
         // the continuation state from this message.
-        currentPanel.webview.postMessage(Object.assign({}, reply, { type: 'reply', persisted: true }));
+        currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
     }
     return reply;
 }
@@ -632,7 +632,7 @@ async function continueAnswer() {
     }
     await appendMessage('assistant', reply.answer, reply.label, reply.hints);
     if (currentPanel) {
-        currentPanel.webview.postMessage(Object.assign({}, reply, { type: 'reply', persisted: true }));
+        currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
     }
     return reply;
 }
@@ -701,7 +701,7 @@ async function topicMessage(topic) {
     };
     await appendMessage('assistant', reply.answer, reply.label, reply.hints);
     if (currentPanel) {
-        currentPanel.webview.postMessage(Object.assign({}, reply, { type: 'reply', persisted: true }));
+        currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
     }
     return reply;
 }
@@ -716,7 +716,7 @@ async function explainMessage(text) {
     cancelContinue();
     await appendMessage('assistant', reply.answer, reply.label, reply.hints);
     if (currentPanel) {
-        currentPanel.webview.postMessage(Object.assign({}, reply, { type: 'reply', persisted: true }));
+        currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
     }
     return reply;
 }
