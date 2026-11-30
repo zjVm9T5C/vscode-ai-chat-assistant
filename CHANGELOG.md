@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.1.3
+
+- Fixed the real cause of repeated paragraphs on **Continue**. The bare
+  `Continue.` nudge made the small deterministic local model regenerate the
+  whole answer again. `continueChat()` now replays Ollama's context **and** seeds
+  the prompt with the last 120 characters of the answer, so generation resumes
+  where it actually stopped instead of starting over.
+- Added a repetition guard: if the model still returns the previous answer, the
+  reply is marked `repeated`, nothing is appended, Continue is retired, and a
+  clearly labelled notice explains that no text was added.
+- The previous answer text is now carried in continuation state across multiple
+  Continue presses, so each step extends the same growing paragraph.
+
+## 0.1.2
+
+- Fixed **Continue** so it extends the existing truncated assistant message
+  instead of appending a second assistant message. The previous behaviour made
+  the paragraph look repeated and broke continuity between the original answer
+  and its continuation.
+- The continuation text is merged into the last assistant message in local
+  history, capped at the same 4000-character message limit, and the history is
+  re-rendered once. The reply shape remains
+  `{ type: 'reply', persisted: true, reply }`, so the webview does not add a
+  duplicate bubble.
+
 ## 0.1.1
 
 - Fixed the **Continue** button for truncated loopback-model replies. The

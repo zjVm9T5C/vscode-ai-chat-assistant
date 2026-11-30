@@ -254,21 +254,26 @@ async function sendChat(options, message, topic) {
     });
 }
 
-// Continue a truncated answer by replaying Ollama's context with no new prompt.
+// Continue a truncated answer by replaying Ollama's context AND seeding the
+// prompt with the tail of the answer it already produced. A bare "Continue."
+// nudge makes this small deterministic model regenerate the same answer from
+// the start; the trailing text anchors generation to where it actually stopped.
 // This is still the same installed model on loopback; no new model is loaded.
-async function continueChat(options, context, topic) {
+async function continueChat(options, context, topic, priorAnswer) {
     const checked = checkOptions(options);
     if (!Array.isArray(context) || context.length === 0) {
         throw new Error('no continuation context available');
     }
+    const prior = String(priorAnswer || '').trim();
+    if (!prior) {
+        throw new Error('no previous answer available to continue');
+    }
     await ensureModelInstalled(checked);
 
-    // An empty prompt is ignored by Ollama and returns an empty answer. A
-    // short neutral nudge with the replayed context makes it continue the
-    // previous answer instead of starting a new one.
+    const tail = prior.slice(-120);
     const result = await postJson(checked, '/api/generate', {
         model: MODEL,
-        prompt: 'Continue.',
+        prompt: 'Continue:\n' + tail,
         context: context.slice(-NUM_CTX),
         stream: false,
         keep_alive: '30m',
@@ -279,6 +284,15 @@ async function continueChat(options, context, topic) {
         throw new Error('local model returned an empty continuation');
     }
 
+    const answer = result.response.trim().slice(0, MAX_ANSWER_CHARS);
+    // Safety net: if the model still repeats the previous answer, mark it so
+    // the caller adds nothing instead of duplicating the paragraph.
+    const normalize = (value) => String(value).replace(/\s+/g, ' ').trim();
+    const cleanAnswer = normalize(answer);
+    const cleanPrior = normalize(prior);
+    const repeated = cleanAnswer === cleanPrior
+        || (cleanAnswer.length >= 60 && cleanPrior.startsWith(cleanAnswer.slice(0, 60)));
+
     const state = continuationState(result);
     return validateReply({
         schema: REPLY_SCHEMA,
@@ -286,10 +300,11 @@ async function continueChat(options, context, topic) {
         label: 'LOCAL MODEL — continued',
         offlineLabel: OFFLINE_LABEL,
         topic: String(topic || 'general'),
-        answer: result.response.trim().slice(0, MAX_ANSWER_CHARS),
+        answer,
         hints: [' LOCAL MODEL CONTINUATION — verify against host evidence before acting.'],
         truncated: state.truncated,
-        context: state.truncated ? state.context : []
+        context: state.truncated ? state.context : [],
+        repeated
     });
 }
 

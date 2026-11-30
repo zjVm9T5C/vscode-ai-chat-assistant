@@ -564,7 +564,8 @@ async function answerMessage(message, topic) {
         continuation = {
             context: reply.context.slice(),
             topic: String(topic || 'general'),
-            chatId: state.activeId
+            chatId: state.activeId,
+            answer: reply.answer
         };
         reply.continueAvailable = true;
     }
@@ -576,6 +577,41 @@ async function answerMessage(message, topic) {
         currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
     }
     return reply;
+}
+
+// Continue must extend the existing truncated answer, not create a second
+// assistant message. A new message made the paragraph look repeated and lost
+// the visual continuity of the original reply.
+async function appendContinuation(text, label, hints) {
+    const state = ensureHistory();
+    const chat = activeChat();
+    const extra = String(text || '').trim();
+    if (!extra) { return null; }
+    let index = -1;
+    if (chat && Array.isArray(chat.messages)) {
+        for (let i = chat.messages.length - 1; i >= 0; i -= 1) {
+            if (chat.messages[i].role === 'assistant') { index = i; break; }
+        }
+    }
+    if (index < 0) {
+        return appendMessage('assistant', text, label, hints);
+    }
+    const message = chat.messages[index];
+    const original = String(message.text || '').trimEnd();
+    const room = HISTORY_LIMITS.maxMessageChars - original.length - 1;
+    if (room > 0) {
+        message.text = original + ' ' + extra.slice(0, room);
+    }
+    if (label) { message.label = asText(label, 140); }
+    if (Array.isArray(hints) && hints.length) {
+        message.hints = hints.slice(0, HISTORY_LIMITS.maxHints)
+            .map((hint) => asText(hint, 200)).filter(Boolean);
+    }
+    message.at = nowIso();
+    chat.updatedAt = message.at;
+    await saveHistory();
+    postHistory();
+    return cloneHistory(state).chats.find((item) => item.id === chat.id).messages[index];
 }
 
 function postClearContinue() {
@@ -605,7 +641,7 @@ async function continueAnswer() {
     if (currentPanel) {
         currentPanel.webview.postMessage({
             type: 'notice',
-            answer: 'Continuing the installed loopback model answer. This host can take several minutes per step.',
+            answer: 'Continuing the installed loopback model answer in the same message. This host can take several minutes per step.',
             label: 'LOCAL MODEL — continuing',
             hints: []
         });
@@ -615,22 +651,44 @@ async function continueAnswer() {
         reply = await continueChat(
             { host: config.host, port: config.port },
             continuation.context,
-            continuation.topic
+            continuation.topic,
+            continuation.answer
         );
     } catch (error) {
         reply = offlineReply('continue the previous answer', continuation.topic);
         reply.label = 'LOCAL MODEL FALLBACK — continuation unavailable (adapter unavailable: ' + error.message + ')';
     }
+    if (reply.repeated) {
+        // The model regenerated the same answer. Adding it would duplicate the
+        // paragraph, so add nothing and retire Continue for this reply.
+        continuation = null;
+        postClearContinue();
+        if (currentPanel) {
+            currentPanel.webview.postMessage({
+                type: 'notice',
+                answer: 'Continue stopped: the local model repeated the previous answer, so no text was added. Try again or ask a new question.',
+                label: 'LOCAL MODEL — continuation unavailable',
+                hints: []
+            });
+        }
+        return null;
+    }
     const chatId = continuation.chatId;
+    const combined = String(continuation.answer || '') + ' ' + String(reply.answer || '');
     if (reply.source === 'local-ollama' && reply.truncated
         && Array.isArray(reply.context) && reply.context.length > 0) {
-        continuation = { context: reply.context.slice(), topic: continuation.topic, chatId };
+        continuation = {
+            context: reply.context.slice(),
+            topic: continuation.topic,
+            chatId,
+            answer: combined.trim()
+        };
         reply.continueAvailable = true;
     } else {
         continuation = null;
         reply.continueAvailable = false;
     }
-    await appendMessage('assistant', reply.answer, reply.label, reply.hints);
+    await appendContinuation(reply.answer, reply.label, reply.hints);
     if (currentPanel) {
         currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
     }
