@@ -29,9 +29,10 @@ It uses the same loopback endpoint and model as
   to a labelled offline answer with the error shown in the chat.
 - When Ollama reports `done_reason: length` (the answer stopped at
   `num_predict`), the reply carries `truncated: true` and the returned `context`
-  token list. The extension then offers **Continue**: `continueChat()` replays
-  that context with a tail-seeded `Continue:` prompt so the same installed model
-  carries on. `detectRepetition()` rejects whole-answer repeats, numbered loops
+  token list. The extension then offers **Continue this paragraph**:
+  `continueChat()` replays that context with a tail-seeded
+  `continue this paragraph please :` prompt so the same installed model carries
+  on. `detectRepetition()` rejects whole-answer repeats, numbered loops
   where only the marker changes, and repeated lines inside one continuation; a
   rejected continuation adds no text and retires the bar. The extension caps a
   chain at 5 Continue steps and a new question resets the counter. A completed

@@ -2,7 +2,7 @@
   "name": "ai-chat-assistant",
   "displayName": "AI Chat Assistant (Local / Offline)",
   "description": "Local chat with clearly-labelled offline answers about Kubernetes state and programming languages, plus a Get Hints button for algorithms, general programming and frameworks. Optional loopback-only adapter; no tokens.",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "publisher": "local",
   "license": "MIT",
   "engines": {

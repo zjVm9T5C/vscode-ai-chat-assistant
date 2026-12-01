@@ -300,9 +300,9 @@ function detectRepetition(answer, prior) {
 }
 
 // Continue a truncated answer by replaying Ollama's context AND seeding the
-// prompt with the tail of the answer it already produced. A bare "Continue."
-// nudge makes this small deterministic model regenerate the same answer from
-// the start; the trailing text anchors generation to where it actually stopped.
+// prompt with the tail of the answer it already produced. The explicit
+// "continue this paragraph please :" instruction keeps the small deterministic
+// model in paragraph-continuation mode instead of restarting the answer.
 // This is still the same installed model on loopback; no new model is loaded.
 async function continueChat(options, context, topic, priorAnswer) {
     const checked = checkOptions(options);
@@ -318,7 +318,7 @@ async function continueChat(options, context, topic, priorAnswer) {
     const tail = prior.slice(-120);
     const result = await postJson(checked, '/api/generate', {
         model: MODEL,
-        prompt: 'Continue:\n' + tail,
+        prompt: 'continue this paragraph please :\n' + tail,
         context: context.slice(-NUM_CTX),
         stream: false,
         keep_alive: '30m',

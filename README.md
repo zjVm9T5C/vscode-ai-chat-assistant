@@ -77,8 +77,10 @@ Pulumi, Python I/O, shell/systemd, Salt, general safety and frameworks.
   itself next time. A non-boolean or missing stored value is normalized to
   `false` on load.
 - When an installed-model answer is cut short at the token limit, a labelled
-  **Continue / Cancel** bar appears. **Continue** asks the same installed model
-  to carry on from that answer; **Cancel** discards the continuation. The bar
+  **Continue this paragraph / Cancel** bar appears. **Continue this paragraph**
+  asks the same installed model to carry on from that answer using the explicit
+  `continue this paragraph please :` prompt; **Cancel** discards the
+  continuation. The bar
   is also cleared automatically on a new question, chat switch, chat deletion,
   New chat, Clear, model toggle or panel close. No context is retained across
   questions or chats.

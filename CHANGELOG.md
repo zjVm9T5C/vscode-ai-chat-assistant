@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.5
+
+- Renamed the continuation action to **Continue this paragraph**. The model is
+  now prompted with `continue this paragraph please :` followed by the tail of
+  the truncated answer instead of the bare `Continue:` nudge, so it stays in
+  paragraph-continuation mode.
+- Kept the 5-step cap, repetition guard, loopback-only adapter and offline
+  boundary unchanged. No file, token, credential, remote web call or command is
+  introduced.
+
 ## 0.1.4
 
 - Fixed the numbered-list loop that could appear after several **Continue**
