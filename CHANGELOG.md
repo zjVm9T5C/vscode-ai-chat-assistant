@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.4
+
+- Fixed the numbered-list loop that could appear after several **Continue**
+  steps. The old guard only compared the start of the new text with the start
+  of the previous answer, so items like `3. Use a CDN` and `4. Use a CDN` passed
+  because only the marker changed. `detectRepetition()` now also strips list
+  markers, compares every meaningful line with the prior answer, and rejects
+  repeated lines inside one continuation.
+- Added a hard cap of **5 Continue steps per answer**. The bar is retired with a
+  `LOCAL MODEL — continuation limit` notice when the cap is reached; no text is
+  added. A new question resets the counter. No context is retained across
+  questions or chats.
+- Kept the offline boundary unchanged: no file, token, credential, remote web
+  call or command is introduced, and the loopback adapter remains opt-in.
+
 ## 0.1.3
 
 - Fixed the real cause of repeated paragraphs on **Continue**. The bare

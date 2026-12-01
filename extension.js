@@ -9,6 +9,10 @@ const { sendChat, continueChat, warmModel, MODEL } = require('./adapter');
 const { renderChatHtml } = require('./chat');
 
 const PANEL_TYPE = 'aiChatAssistant';
+// A small deterministic local model can keep producing the same numbered item
+// forever. Retire Continue after this many steps in one chain; a new question
+// resets the counter.
+const MAX_CONTINUES = 5;
 
 // Chat history lives only in VS Code's ExtensionContext.globalState. There is
 // no file, network, command, token or credential access anywhere in this path.
@@ -33,6 +37,7 @@ let easyRead = null;
 // question, a chat switch, a cancel, disable, or panel close so no stale
 // context is replayed into another conversation.
 let continuation = null;
+let continueCount = 0;
 
 // --- local chat history ------------------------------------------------------
 // All helpers below operate on plain, sanitized objects. A malformed or stale
@@ -218,6 +223,7 @@ async function reloadLocalState(context) {
     history = null;
     easyRead = null;
     continuation = null;
+    continueCount = 0;
     ensureHistory(extensionContext);
     ensureEasyRead(extensionContext);
     await loadSnapshot();
@@ -531,6 +537,7 @@ async function answerMessage(message, topic) {
     let reply;
     // A new question invalidates the previous answer's continuation context.
     continuation = null;
+    continueCount = 0;
     postClearContinue();
 
     // Persist the user turn before any model or offline work. The webview
@@ -561,6 +568,7 @@ async function answerMessage(message, topic) {
     if (reply.source === 'local-ollama' && reply.truncated
         && Array.isArray(reply.context) && reply.context.length > 0) {
         const state = ensureHistory();
+        continueCount = 0;
         continuation = {
             context: reply.context.slice(),
             topic: String(topic || 'general'),
@@ -638,6 +646,20 @@ async function continueAnswer() {
         cancelContinue();
         return null;
     }
+    if (continueCount >= MAX_CONTINUES) {
+        continuation = null;
+        continueCount = 0;
+        postClearContinue();
+        if (currentPanel) {
+            currentPanel.webview.postMessage({
+                type: 'notice',
+                answer: 'Continue stopped after ' + MAX_CONTINUES + ' steps. Ask a new question to reset; no text was added.',
+                label: 'LOCAL MODEL — continuation limit',
+                hints: []
+            });
+        }
+        return null;
+    }
     if (currentPanel) {
         currentPanel.webview.postMessage({
             type: 'notice',
@@ -662,6 +684,7 @@ async function continueAnswer() {
         // The model regenerated the same answer. Adding it would duplicate the
         // paragraph, so add nothing and retire Continue for this reply.
         continuation = null;
+        continueCount = 0;
         postClearContinue();
         if (currentPanel) {
             currentPanel.webview.postMessage({
@@ -677,6 +700,7 @@ async function continueAnswer() {
     const combined = String(continuation.answer || '') + ' ' + String(reply.answer || '');
     if (reply.source === 'local-ollama' && reply.truncated
         && Array.isArray(reply.context) && reply.context.length > 0) {
+        continueCount += 1;
         continuation = {
             context: reply.context.slice(),
             topic: continuation.topic,
@@ -686,6 +710,7 @@ async function continueAnswer() {
         reply.continueAvailable = true;
     } else {
         continuation = null;
+        continueCount = 0;
         reply.continueAvailable = false;
     }
     await appendContinuation(reply.answer, reply.label, reply.hints);
@@ -698,6 +723,7 @@ async function continueAnswer() {
 // Explicit user action from the Cancel button, or a reset on new question.
 function cancelContinue() {
     continuation = null;
+    continueCount = 0;
     postClearContinue();
 }
 
@@ -811,6 +837,7 @@ function openPanel(context) {
             currentPanel = null;
             // No point retaining context for a panel that is gone.
             continuation = null;
+            continueCount = 0;
             closeSlideDecks().catch(() => {
                 // Best effort: the panel is already closed; state stays local.
             });
@@ -902,6 +929,7 @@ function activate(context) {
 function deactivate() {
     currentPanel = null;
     continuation = null;
+    continueCount = 0;
     // A later activation reloads history and readability from globalState.
     history = null;
     easyRead = null;
@@ -947,6 +975,7 @@ module.exports = {
         currentPanel = null;
         cachedState = null;
         continuation = null;
+        continueCount = 0;
         extensionContext = null;
         history = null;
         easyRead = null;

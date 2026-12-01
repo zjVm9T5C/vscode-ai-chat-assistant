@@ -82,6 +82,9 @@ Pulumi, Python I/O, shell/systemd, Salt, general safety and frameworks.
   is also cleared automatically on a new question, chat switch, chat deletion,
   New chat, Clear, model toggle or panel close. No context is retained across
   questions or chats.
+  Repeated lines and marker-only numbered loops are discarded, and Continue
+  retires after 5 steps in one answer with a labelled notice. A new question
+  resets the limit.
 - **Get Hints** (`aiChat.getHints`) opens a new untitled Markdown document from
   `hintsDocumentText()`. It starts with
   `SAMPLE HINTS — offline reference, not model output`. **Nothing is written to

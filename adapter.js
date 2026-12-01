@@ -254,6 +254,51 @@ async function sendChat(options, message, topic) {
     });
 }
 
+// Repetition checks for continued answers. The small deterministic model can
+// fall into a numbered-list loop where only the number changes ("3. Use a CDN",
+// "4. Use a CDN"). Comparing whole answers or just their starts misses that, so
+// compare marker-stripped lines and also cap how many Continue steps are used.
+function normalizeAnswer(value) {
+    return String(value || '').replace(/\s+/g, ' ').trim();
+}
+
+function meaningfulLines(value) {
+    return String(value || '').split(/\r?\n/)
+        .map((line) => String(line).replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').trim())
+        .filter((line) => line.length >= 25);
+}
+
+function sameContent(a, b) {
+    if (a === b) { return true; }
+    const length = Math.min(a.length, b.length, 60);
+    return length >= 30 && a.slice(0, length) === b.slice(0, length);
+}
+
+function detectRepetition(answer, prior) {
+    const cleanAnswer = normalizeAnswer(answer);
+    const cleanPrior = normalizeAnswer(prior);
+    const head = cleanAnswer.slice(0, 60);
+    if (cleanAnswer === cleanPrior
+        || (cleanAnswer.length >= 60 && (cleanPrior.startsWith(head) || cleanPrior.includes(head)))) {
+        return true;
+    }
+    const priorLines = meaningfulLines(prior);
+    const answerLines = meaningfulLines(answer);
+    if (!answerLines.length || !priorLines.length) { return false; }
+    let copied = 0;
+    for (const line of answerLines) {
+        if (priorLines.some((old) => sameContent(old, line))) { copied += 1; }
+    }
+    if (copied >= Math.ceil(answerLines.length / 2)) { return true; }
+    const seen = [];
+    let selfRepeat = 0;
+    for (const line of answerLines) {
+        if (seen.some((old) => sameContent(old, line))) { selfRepeat += 1; }
+        else { seen.push(line); }
+    }
+    return selfRepeat >= 2;
+}
+
 // Continue a truncated answer by replaying Ollama's context AND seeding the
 // prompt with the tail of the answer it already produced. A bare "Continue."
 // nudge makes this small deterministic model regenerate the same answer from
@@ -285,13 +330,9 @@ async function continueChat(options, context, topic, priorAnswer) {
     }
 
     const answer = result.response.trim().slice(0, MAX_ANSWER_CHARS);
-    // Safety net: if the model still repeats the previous answer, mark it so
-    // the caller adds nothing instead of duplicating the paragraph.
-    const normalize = (value) => String(value).replace(/\s+/g, ' ').trim();
-    const cleanAnswer = normalize(answer);
-    const cleanPrior = normalize(prior);
-    const repeated = cleanAnswer === cleanPrior
-        || (cleanAnswer.length >= 60 && cleanPrior.startsWith(cleanAnswer.slice(0, 60)));
+    // Safety net: whole-answer repeats, marker-only numbered loops and repeated
+    // lines inside one continuation are all marked so the caller adds nothing.
+    const repeated = detectRepetition(answer, prior);
 
     const state = continuationState(result);
     return validateReply({
@@ -319,5 +360,6 @@ module.exports = {
     warmModel,
     sendChat,
     continueChat,
-    continuationState
+    continuationState,
+    detectRepetition
 };
