@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.6
+
+- Switched the loopback adapter to
+  `hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M` for better answer quality.
+- Raised the request timeout to 900 seconds. Measured on this host: about 321
+  seconds to cold-load the 3B model and about 4.8 seconds per generated token
+  when warm, so the previous 420-second bound could fail on the first request.
+- The host Ollama container is capped at 3 GiB through Salt; the model remains
+  opt-in, loopback-only and never downloaded by the extension.
+
 ## 0.1.5
 
 - Renamed the continuation action to **Continue this paragraph**. The model is

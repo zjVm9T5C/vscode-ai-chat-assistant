@@ -12,16 +12,16 @@ It uses the same loopback endpoint and model as
 - Allowed hosts: `127.0.0.1`, `localhost`, `::1`. Any other host is rejected.
 - Allowed port: unprivileged integer `1024`–`65535` (default `11434`).
 - Pre-flight: `GET /api/tags` must list
-  `hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M`. If it does not, the request
+  `hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M`. If it does not, the request
   fails closed with `local model is not installed; no download was attempted`.
 - Chat: `POST /api/generate` with `stream: false`, `temperature: 0`,
   `num_predict: 48`, `num_ctx: 512`, `keep_alive: '30m'`, and a prompt shorter
   than 8 KiB. The keep-alive keeps the already-installed model resident so
   follow-up replies avoid a cold load.
-- Timeout: 420000 ms. Maximum response body: 256 KiB. Answer truncated to
-  4000 characters. The longer bound is required on this CPU-only host: a cold
-  load measured ~150 s and warm generation ~0.8 s/token. With the previous
-  120000 ms bound every cold request failed and silently fell back to offline.
+- Timeout: 900000 ms. Maximum response body: 256 KiB. Answer truncated to
+  4000 characters. The longer bound is required on this CPU-only host: the 3B
+  model measured ~321 s to load and ~4.8 s/token when warm. The previous
+  120000 ms bound made cold requests fall back to offline.
 - No authorization header is sent. No file, environment variable, credential,
   Pulumi state or cluster state is read.
 - A reply is wrapped as `ai-chat-reply/v1` with `source: local-ollama` and a

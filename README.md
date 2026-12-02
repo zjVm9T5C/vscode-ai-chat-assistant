@@ -128,9 +128,11 @@ Pulumi, Python I/O, shell/systemd, Salt, general safety and frameworks.
   default or on install. When active, the badge shows the installed model name
   and bounded chat prompts go to the **already-installed** Ollama model on
   loopback — the same endpoint used by `~/ai-notes/ask-ollama-pillars.py`.
-  Replies are labelled `LOCAL MODEL — <model name>`. A notice is posted while
-  the model is being asked and again when background warm-up finishes. If the
-  model cannot be reached, the answer is labelled
+  Replies are labelled `LOCAL MODEL — <model name>`. The expected model is
+  `Qwen2.5-3B-Instruct` Q4 with a 3 GiB container cap; on this CPU-only host a
+  cold load can take about five minutes and warm generation is slow. A notice
+  is posted while the model is being asked and again when background warm-up
+  finishes. If the model cannot be reached, the answer is labelled
   `LOCAL MODEL FALLBACK — offline answer (adapter unavailable: …)`, never as a
   successful model reply.
 - The setting can also be changed directly in VS Code settings; the button is
@@ -159,7 +161,7 @@ Pulumi, Python I/O, shell/systemd, Salt, general safety and frameworks.
   model is not already installed, it fails closed instead of letting Ollama
   fetch one.
 - **Loopback only.** `127.0.0.1`, `localhost` or `::1` only, plain `http:`,
-  unprivileged port, bounded timeout (420 s) and response size (256 KiB). The
+  unprivileged port, bounded timeout (900 s) and response size (256 KiB). The
   420 s bound covers a cold ~150 s model load on this CPU-only host; a warm
   reply is much faster. Enabling the model warms it in the background, and each
   request asks Ollama to keep it resident for 30 minutes.

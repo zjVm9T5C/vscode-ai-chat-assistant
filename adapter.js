@@ -16,11 +16,11 @@ const http = require('http');
 const { REPLY_SCHEMA, OFFLINE_LABEL } = require('./chat-data');
 
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
-const MODEL = 'hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M';
-// This host is CPU-only and heavily loaded: a cold model load measured ~150 s
-// and warm generation ~0.8 s/token. A short timeout made every cold request
-// fall back to offline, so allow enough time for a cold load plus a short answer.
-const DEFAULT_TIMEOUT_MS = 420000;
+const MODEL = 'hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M';
+// This host is CPU-only and heavily loaded. The 3B model measured ~321 s to
+// load and ~4.8 s/token when warm, so the timeout must cover a cold load plus
+// a short answer; otherwise every first request falls back to offline.
+const DEFAULT_TIMEOUT_MS = 900000;
 const DEFAULT_MAX_BYTES = 262144;
 const MAX_PROMPT_BYTES = 8000;
 const MAX_ANSWER_CHARS = 4000;
