@@ -21,7 +21,7 @@ It uses the same loopback endpoint and model as
 - Timeout: 900000 ms. Maximum response body: 256 KiB. Answer truncated to
   4000 characters. The longer bound is required on this CPU-only host: the 3B
   model measured ~321 s to load and ~4.8 s/token when warm. The previous
-  120000 ms bound made cold requests fall back to offline.
+  420000 ms bound could fail on the first request during a cold load.
 - No authorization header is sent. No file, environment variable, credential,
   Pulumi state or cluster state is read.
 - A reply is wrapped as `ai-chat-reply/v1` with `source: local-ollama` and a
@@ -245,8 +245,8 @@ and the chat is not a secret store.
 
 ## Important limitations
 
-- A cold model load measured about 150 s on this host and generation about
-  0.8 s per warm token. Enabling the model warms it in the background and each
+- The 3B model cold load measured about 321 s on this host and generation about
+  4.8 s per warm token. Enabling the model warms it in the background and each
   request sets `keep_alive: '30m'`, but a first answer can still take several
   minutes. The webview posts a `LOCAL MODEL — waiting` notice while it waits.
   If the request still fails, the extension falls back to an answer labelled

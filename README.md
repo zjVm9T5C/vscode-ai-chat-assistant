@@ -162,9 +162,10 @@ Pulumi, Python I/O, shell/systemd, Salt, general safety and frameworks.
   fetch one.
 - **Loopback only.** `127.0.0.1`, `localhost` or `::1` only, plain `http:`,
   unprivileged port, bounded timeout (900 s) and response size (256 KiB). The
-  420 s bound covers a cold ~150 s model load on this CPU-only host; a warm
-  reply is much faster. Enabling the model warms it in the background, and each
-  request asks Ollama to keep it resident for 30 minutes.
+  900 s bound covers a cold 3B model load measured at about 321 s on this
+  CPU-only host; warm generation is about 4.8 s per token. Enabling the model
+  warms it in the background, and each request asks Ollama to keep it resident
+  for 30 minutes.
 - **Labelled output.** Every answer and the hints sheet state whether they are
   offline sample text or local model output. Model output is never presented
   as verified host state.
