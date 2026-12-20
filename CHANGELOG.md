@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.7
+
+- Added JSON-driven feature auto-configuration. With
+  `aiChat.autoConfig.enabled: true`, the extension reads the `safe`, `ops`,
+  `study` or `minimal` profile plus `aiChat.autoConfig.features` overrides from
+  VS Code `settings.json` and writes only `aiChat.features.*` back to the global
+  VS Code settings target. `aiChat.autoConfig.applyOnStartup` re-applies the
+  plan on startup. No system file, process, token, credential or network access
+  is used, and the loopback adapter is never enabled by auto config.
+- Added the `aiChat.autoConfig` / `aichat.autoConfig` commands and an **Auto
+  config** button in the chat composer.
+- Added quote responses: AI answers to user messages now begin with a short
+  Markdown quote of that message, and every chat message has a **Quote** button
+  that inserts the message into the composer as a Markdown quote. Controlled by
+  `aiChat.features.quote` (default on) and the `quote` auto-config flag.
+- Feature flags can show or hide hints, quote, explain, slides, history, the
+  installed-model toggle, Easy read and the sample context from settings.json.
+
 ## 0.1.6
 
 - Switched the loopback adapter to

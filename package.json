@@ -1,8 +1,8 @@
 {
   "name": "ai-chat-assistant",
   "displayName": "AI Chat Assistant (Local / Offline)",
-  "description": "Local chat with clearly-labelled offline answers about Kubernetes state and programming languages, plus a Get Hints button for algorithms, general programming and frameworks. Optional loopback-only adapter; no tokens.",
-  "version": "0.1.6",
+  "description": "Local chat with clearly-labelled offline answers about Kubernetes state and programming languages, plus a Get Hints button for algorithms, general programming and frameworks. JSON-driven feature auto-config; optional loopback-only adapter; no tokens.",
+  "version": "0.1.7",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -24,8 +24,10 @@
     "onStartupFinished",
     "onCommand:aiChat.open",
     "onCommand:aiChat.getHints",
+    "onCommand:aiChat.autoConfig",
     "onCommand:aichat.open",
     "onCommand:aichat.getHints",
+    "onCommand:aichat.autoConfig",
     "onCommand:aiChat.reloadWindow",
     "onCommand:aichat.reloadWindow"
   ],
@@ -43,6 +45,11 @@
         "category": "AI Chat"
       },
       {
+        "command": "aiChat.autoConfig",
+        "title": "Auto Configure Features from VS Code JSON",
+        "category": "AI Chat"
+      },
+      {
         "command": "aichat.open",
         "title": "Open AI Chat Assistant (lowercase alias)",
         "category": "AI Chat"
@@ -50,6 +57,11 @@
       {
         "command": "aichat.getHints",
         "title": "Get Hints (lowercase alias)",
+        "category": "AI Chat"
+      },
+      {
+        "command": "aichat.autoConfig",
+        "title": "Auto Configure Features from VS Code JSON (lowercase alias)",
         "category": "AI Chat"
       },
       {
@@ -82,7 +94,47 @@
           "minimum": 1024,
           "maximum": 65535,
           "description": "Unprivileged loopback port for the already-installed Ollama model (same endpoint as ~/ai-notes/ask-ollama-pillars.py)."
-        }
+        },
+        "aiChat.autoConfig.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow the extension to apply aiChat.autoConfig.profile and aiChat.autoConfig.features from settings.json to aiChat.features.*. Writes only VS Code settings; never enables the model adapter."
+        },
+        "aiChat.autoConfig.applyOnStartup": {
+          "type": "boolean",
+          "default": true,
+          "description": "When auto config is enabled, apply the JSON feature plan again on VS Code startup."
+        },
+        "aiChat.autoConfig.profile": {
+          "type": "string",
+          "default": "safe",
+          "enum": ["safe", "ops", "study", "minimal"],
+          "description": "Preset used by auto config before aiChat.autoConfig.features overrides are applied."
+        },
+        "aiChat.autoConfig.features": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": false,
+          "properties": {
+            "hints": { "type": "boolean" },
+            "quote": { "type": "boolean" },
+            "explain": { "type": "boolean" },
+            "slides": { "type": "boolean" },
+            "history": { "type": "boolean" },
+            "localModel": { "type": "boolean" },
+            "easyRead": { "type": "boolean" },
+            "context": { "type": "boolean" }
+          },
+          "description": "Feature overrides for auto config. Unknown keys are ignored."
+        },
+        "aiChat.features.hints": { "type": "boolean", "default": true, "description": "Show the Get Hints button." },
+        "aiChat.features.quote": { "type": "boolean", "default": true, "description": "Quote the user's message in AI replies and show Quote buttons on chat messages." },
+        "aiChat.features.explain": { "type": "boolean", "default": true, "description": "Show the Explain button." },
+        "aiChat.features.slides": { "type": "boolean", "default": true, "description": "Show the Make slide button." },
+        "aiChat.features.history": { "type": "boolean", "default": true, "description": "Show the chat history sidebar." },
+        "aiChat.features.localModel": { "type": "boolean", "default": true, "description": "Show the installed-model toggle and continuation controls. Does not enable the adapter." },
+        "aiChat.features.easyRead": { "type": "boolean", "default": true, "description": "Show the Easy read button." },
+        "aiChat.features.context": { "type": "boolean", "default": true, "description": "Show the labelled sample context section." }
       }
     }
   }

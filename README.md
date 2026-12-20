@@ -9,6 +9,24 @@ Pulumi, Python I/O, shell/systemd, Salt, general safety and frameworks.
 
 ## What it does
 
+- **Auto config from VS Code JSON** (`aiChat.autoConfig`, with lowercase alias
+  `aichat.autoConfig`, or the **Auto config** button in the composer): when
+  `aiChat.autoConfig.enabled` is `true`, the extension reads
+  `aiChat.autoConfig.profile` and `aiChat.autoConfig.features` from
+  `settings.json`, computes a validated feature plan, and writes only
+  `aiChat.features.*` to the global VS Code settings target. Profiles are
+  `safe`, `ops`, `study` and `minimal`; unknown feature keys are ignored. The
+  loopback adapter is never enabled by auto config. The extension also applies
+  the plan on startup when `aiChat.autoConfig.applyOnStartup` is `true`.
+- **Feature flags by JSON**: `aiChat.features.hints`, `.quote`, `.explain`,
+  `.slides`, `.history`, `.localModel`, `.easyRead` and `.context` show or hide
+  the matching UI. No file, process, token, credential or network access is
+  added.
+- **Quote responses**: AI answers to user messages begin with a short Markdown
+  quote of that message (capped and labelled by the `>` blockquote formatting),
+  and every chat message has a **Quote** button that inserts the message into
+  the composer as a Markdown quote. Controlled by `aiChat.features.quote`
+  (default on).
 - **Open AI Chat Assistant** (`aiChat.open`, with lowercase alias `aichat.open`)
   opens a webview with a **Chat History** sidebar, topic chips, a chat composer, labelled sample context
   (`ai-chat-snapshot/v1`) and the **Send**, **Get Hints**, **Explain**,
@@ -181,8 +199,34 @@ Pulumi, Python I/O, shell/systemd, Salt, general safety and frameworks.
 | `aiChat.adapter.enabled` | `false` | Opt in to the installed loopback Ollama model. |
 | `aiChat.adapter.host` | `127.0.0.1` | Loopback host only; other hosts are rejected. |
 | `aiChat.adapter.port` | `11434` | Unprivileged loopback Ollama port. |
+| `aiChat.autoConfig.enabled` | `false` | Permit JSON-driven feature configuration. |
+| `aiChat.autoConfig.applyOnStartup` | `true` | Re-apply the JSON feature plan when VS Code starts. |
+| `aiChat.autoConfig.profile` | `safe` | Preset: `safe`, `ops`, `study` or `minimal`. |
+| `aiChat.autoConfig.features` | `{}` | Per-feature overrides. Unknown keys are ignored. |
+| `aiChat.features.*` | `true` | Effective flags shown/hidden in the webview. |
 
-See [ADAPTER.md](ADAPTER.md) for the full contract.
+Example `settings.json`:
+
+```json
+{
+  "aiChat.autoConfig.enabled": true,
+  "aiChat.autoConfig.applyOnStartup": true,
+  "aiChat.autoConfig.profile": "ops",
+  "aiChat.autoConfig.features": {
+    "quote": true,
+    "localModel": false,
+    "slides": false
+  }
+}
+```
+
+This applies the `ops` preset, then disables the model toggle and slides while
+keeping quote responses. Run **Auto config** to apply immediately, or reload VS
+Code to apply on startup. To stop auto config, set
+`aiChat.autoConfig.enabled` back to `false`; existing `aiChat.features.*` values
+remain in place for manual control.
+
+See [ADAPTER.md](ADAPTER.md) for the adapter contract.
 
 ## Keybindings
 
@@ -201,6 +245,8 @@ Added by **Ops Keybindings**:
 | `aichat.open` | Lowercase alias for the same command, for owners who type `aichat.open` exactly. |
 | `aiChat.getHints` | Opens the local, labelled hints reference sheet. |
 | `aichat.getHints` | Lowercase alias for the hints command. |
+| `aiChat.autoConfig` | Applies `aiChat.autoConfig.*` from VS Code JSON to `aiChat.features.*`. |
+| `aichat.autoConfig` | Lowercase alias for the auto-config command. |
 | `aiChat.reloadWindow` | Reloads the VS Code window manually after a tools restart. |
 | `aichat.reloadWindow` | Lowercase alias for the manual window reload. |
 

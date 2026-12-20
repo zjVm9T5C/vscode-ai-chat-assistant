@@ -12,7 +12,7 @@ PUBLISHER="${PUBLISHER:-local}"
 VSIX_NAME="${VSIX_NAME:-${PUBLISHER}.ai-chat-assistant-${VERSION}.vsix}"
 OUT="$SRC_DIR/$VSIX_NAME"
 
-for required in extension.js adapter.js chat-data.js chat.js package.json README.md ADAPTER.md LICENSE CHANGELOG.md; do
+for required in extension.js adapter.js auto-config.js chat-data.js chat.js package.json README.md ADAPTER.md LICENSE CHANGELOG.md; do
     [ -f "$SRC_DIR/$required" ] || { echo "missing required file: $required" >&2; exit 1; }
 done
 
@@ -20,6 +20,7 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE"
 cp "$SRC_DIR/extension.js" \
    "$SRC_DIR/adapter.js" \
+   "$SRC_DIR/auto-config.js" \
    "$SRC_DIR/chat-data.js" \
    "$SRC_DIR/chat.js" \
    "$SRC_DIR/package.json" \
@@ -48,7 +49,7 @@ cat > "$BUILD_DIR/extension.vsixmanifest" <<XML
   <Metadata>
     <Identity Language="en-US" Id="ai-chat-assistant" Version="${VERSION}" Publisher="${PUBLISHER}" />
     <DisplayName>AI Chat Assistant (Local / Offline)</DisplayName>
-    <Description xml:space="preserve">Labelled offline chat about Kubernetes state and programming languages, a Get Hints button, and an optional loopback-only adapter to the already-installed local model.</Description>
+    <Description xml:space="preserve">Labelled offline chat about Kubernetes state and programming languages, Get Hints and Quote actions, JSON-driven feature auto-config, and an optional loopback-only adapter to the already-installed local model.</Description>
     <Tags>ai, chat, kubernetes, algorithms, frameworks, ops</Tags>
     <Categories>Other</Categories>
     <GalleryBannerTheme>dark</GalleryBannerTheme>

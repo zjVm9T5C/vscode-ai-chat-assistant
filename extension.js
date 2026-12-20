@@ -7,6 +7,13 @@ const {
 } = require('./chat-data');
 const { sendChat, continueChat, warmModel, MODEL } = require('./adapter');
 const { renderChatHtml } = require('./chat');
+const {
+    FEATURE_IDS,
+    normalizeFeatureFlags,
+    planFromSettings,
+    settingKey,
+    summary: autoConfigSummary
+} = require('./auto-config');
 
 const PANEL_TYPE = 'aiChatAssistant';
 // A small deterministic local model can keep producing the same numbered item
@@ -226,6 +233,12 @@ async function reloadLocalState(context) {
     continueCount = 0;
     ensureHistory(extensionContext);
     ensureEasyRead(extensionContext);
+    // Optional JSON-driven self-configuration. Off by default; when enabled it
+    // only writes aiChat.features.* settings, never the adapter toggle.
+    const startupPlan = planFromSettings(autoConfigSettings(), featureFlags());
+    if (startupPlan.enabled && startupPlan.applyOnStartup && startupPlan.changes.length) {
+        await autoConfigure({ silent: true });
+    }
     await loadSnapshot();
     postHistory();
     if (currentPanel) {
@@ -238,6 +251,17 @@ function deriveTitle(text) {
     const clean = String(text || '').replace(/\s+/g, ' ').trim();
     if (!clean) { return 'New chat'; }
     return clean.length > 42 ? clean.slice(0, 41) + '…' : clean;
+}
+
+// Short Markdown quote of the user's question. It is capped so a pasted log or
+// source file cannot dominate the answer or duplicate a long code block.
+function quotePrefix(text) {
+    if (featureFlags().quote !== true) { return ''; }
+    const clean = String(text == null ? '' : text).replace(/\r/g, '').trim();
+    if (!clean) { return ''; }
+    const capped = clean.length > 400 ? clean.slice(0, 397) + '…' : clean;
+    const lines = capped.split('\n').slice(0, 6);
+    return lines.map((line) => '> ' + line.trim()).join('\n') + '\n\n';
 }
 
 async function appendMessage(role, text, label, hints) {
@@ -429,7 +453,7 @@ async function closeSlideDecks() {
     return closed;
 }
 
-function viewState(data, source, error) {
+function viewState(data, source, error, features) {
     return {
         kubernetes: data && data.kubernetes ? data.kubernetes : {},
         languages: data && Array.isArray(data.languages) ? data.languages : [],
@@ -442,12 +466,13 @@ function viewState(data, source, error) {
         endpoint: 'not configured',
         modelName: MODEL,
         modelActive: false,
+        features: normalizeFeatureFlags(features),
         updatedAt: new Date().toISOString()
     };
 }
 
-function sampleState(error) {
-    return viewState(createSampleSnapshot(), 'sample', error);
+function sampleState(error, features) {
+    return viewState(createSampleSnapshot(), 'sample', error, features);
 }
 
 function adapterOptions() {
@@ -459,11 +484,70 @@ function adapterOptions() {
     };
 }
 
+function featureFlags() {
+    const settings = vscode.workspace.getConfiguration('aiChat');
+    const current = {};
+    FEATURE_IDS.forEach((id) => {
+        current[id] = settings.get('features.' + id, undefined);
+    });
+    return normalizeFeatureFlags(current);
+}
+
+function autoConfigSettings() {
+    const settings = vscode.workspace.getConfiguration('aiChat');
+    return {
+        enabled: settings.get('autoConfig.enabled', false),
+        applyOnStartup: settings.get('autoConfig.applyOnStartup', true),
+        profile: settings.get('autoConfig.profile', 'safe'),
+        features: settings.get('autoConfig.features', {})
+    };
+}
+
+// Reads aiChat.autoConfig.* from VS Code JSON settings, computes a validated
+// feature plan, and writes only aiChat.features.* back to the global VS Code
+// settings target. It never enables the model adapter and never touches files,
+// processes, tokens, credentials or the network.
+async function autoConfigure(options) {
+    const opts = options || {};
+    const settings = vscode.workspace.getConfiguration('aiChat');
+    const plan = planFromSettings(autoConfigSettings(), featureFlags());
+
+    if (!plan.enabled) {
+        if (!opts.silent && currentPanel) {
+            currentPanel.webview.postMessage({
+                type: 'notice',
+                answer: autoConfigSummary(plan),
+                label: 'AUTO CONFIG — off',
+                hints: []
+            });
+        }
+        return { applied: false, plan };
+    }
+
+    if (plan.changes.length) {
+        const target = vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : undefined;
+        for (const id of plan.changes) {
+            await settings.update(settingKey(id), plan.features[id], target);
+        }
+    }
+
+    await loadSnapshot();
+    if (!opts.silent && currentPanel) {
+        currentPanel.webview.postMessage({
+            type: 'notice',
+            answer: autoConfigSummary(plan),
+            label: 'AUTO CONFIG — applied from VS Code JSON',
+            hints: []
+        });
+    }
+    return { applied: true, plan };
+}
+
 async function loadSnapshot() {
     // The context panel is always the bundled, labelled sample snapshot. This
     // extension never reads live cluster state or Pulumi state, even when the
     // optional local model adapter is enabled.
-    cachedState = sampleState(null);
+    cachedState = sampleState(null, featureFlags());
     const config = adapterOptions();
     if (config.enabled) {
         cachedState.endpoint = config.host + ':' + config.port + ' (local model, opt-in)';
@@ -563,6 +647,11 @@ async function answerMessage(message, topic) {
         }
     } else {
         reply = offlineReply(message, topic);
+    }
+
+    const quoted = quotePrefix(message);
+    if (quoted) {
+        reply.answer = quoted + String(reply.answer || '');
     }
 
     if (reply.source === 'local-ollama' && reply.truncated
@@ -798,6 +887,10 @@ async function explainMessage(text) {
     const reply = developerExplain(text);
     if (!reply) { return null; }
     cancelContinue();
+    const quoted = quotePrefix(text);
+    if (quoted) {
+        reply.answer = quoted + String(reply.answer || '');
+    }
     await appendMessage('assistant', reply.answer, reply.label, reply.hints);
     if (currentPanel) {
         currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
@@ -814,7 +907,7 @@ function openPanel(context) {
     }
 
     if (!cachedState) {
-        cachedState = sampleState(null);
+        cachedState = sampleState(null, featureFlags());
     }
     const initialHistory = ensureHistory(context);
 
@@ -857,6 +950,8 @@ function openPanel(context) {
             await explainMessage(message.text);
         } else if (message.type === 'getHints') {
             await getHints();
+        } else if (message.type === 'autoConfig') {
+            await autoConfigure();
         } else if (message.type === 'toggleModel') {
             await setModelEnabled(message.enabled);
         } else if (message.type === 'continue') {
@@ -903,8 +998,10 @@ function activate(context) {
     context.subscriptions.push(
         vscode.commands.registerCommand('aiChat.open', () => openPanel(context)),
         vscode.commands.registerCommand('aiChat.getHints', () => getHints()),
+        vscode.commands.registerCommand('aiChat.autoConfig', () => autoConfigure()),
         vscode.commands.registerCommand('aichat.open', () => openPanel(context)),
         vscode.commands.registerCommand('aichat.getHints', () => getHints()),
+        vscode.commands.registerCommand('aichat.autoConfig', () => autoConfigure()),
         vscode.commands.registerCommand('aiChat.reloadWindow', () =>
             vscode.commands.executeCommand('workbench.action.reloadWindow')),
         vscode.commands.registerCommand('aichat.reloadWindow', () =>
@@ -944,6 +1041,9 @@ module.exports = {
     cancelContinue,
     setModelEnabled,
     getHints,
+    autoConfigure,
+    featureFlags,
+    quotePrefix,
     openPanel,
     reloadLocalState,
     sampleState,

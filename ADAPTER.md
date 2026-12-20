@@ -243,6 +243,10 @@ Keep Ollama bound to loopback only. Do not expose port 11434 to the LAN or the
 internet. Do not put tokens in prompts; the webview renders model text directly
 and the chat is not a secret store.
 
+`aiChat.autoConfig.features.localModel` only shows or hides the **Use installed
+model** toggle. Auto config never sets `aiChat.adapter.enabled`; enabling the
+adapter still requires one of the two explicit opt-ins above.
+
 ## Important limitations
 
 - The 3B model cold load measured about 321 s on this host and generation about
