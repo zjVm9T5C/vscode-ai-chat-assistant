@@ -63,6 +63,15 @@ code { font-family: var(--vscode-editor-font-family, monospace);
   background: var(--vscode-editorWidget-background, #18213a); }
 .continue-bar.visible { display:flex; }
 .continue-bar .note { margin:0; color: var(--vscode-foreground, #e6edf7); flex:1 1 240px; }
+.model-progress { display:none; align-items:center; gap:8px; flex-wrap:wrap;
+  border:1px solid var(--vscode-panel-border, #5a6685); border-radius:3px;
+  padding:7px 9px; margin:0 0 10px; background: var(--vscode-editorWidget-background, #18213a); }
+.model-progress.visible { display:flex; }
+.model-progress .label { font-family: var(--vscode-editor-font-family, monospace);
+  color: var(--vscode-foreground, #e6edf7); }
+.model-progress .note { margin:0; flex:1 1 240px; }
+.model-progress::before { content:''; width:9px; height:9px; border-radius:50%;
+  background: var(--vscode-button-background, #2f6feb); }
 .current-title { font-size:19px; line-height:1.4; margin:0 0 10px; font-weight:700;
   word-break:break-word; color: var(--vscode-foreground, #e6edf7); }
 .workspace { display:grid; grid-template-columns:270px 1fr; gap:12px; align-items:start; }
@@ -178,11 +187,12 @@ body.easy-read .slide-overview .snippet, body.easy-read .slide-content .who,
 body.easy-read .slide-content .label, body.easy-read .slide-controls .note,
 body.easy-read .chat-select, body.easy-read textarea, body.easy-read .history-search,
 body.easy-read .rename-input, body.easy-read mark, body.easy-read .locked-bar,
-body.easy-read .locked-bar .note { color:#000000; background:#ffffff; }
+body.easy-read .locked-bar .note, body.easy-read .model-progress,
+body.easy-read .model-progress .label, body.easy-read .model-progress .note { color:#000000; background:#ffffff; }
 body.easy-read .badge, body.easy-read #messages, body.easy-read .history-panel,
 body.easy-read section, body.easy-read #slideDeck, body.easy-read .slide-overview,
 body.easy-read .slide-content, body.easy-read .slide-controls, body.easy-read .continue-bar,
-body.easy-read .chat-item, body.easy-read .chat-item.active,
+body.easy-read .model-progress, body.easy-read .chat-item, body.easy-read .chat-item.active,
 body.easy-read .chat-item.slide-on, body.easy-read .chat-item.active.slide-on,
 body.easy-read textarea, body.easy-read .history-search, body.easy-read .rename-input,
 body.easy-read mark, body.easy-read .locked-bar, body.easy-read .footer-bar { border:2px solid #000000; background:#ffffff; }
@@ -232,6 +242,10 @@ const SCRIPT = `
   var tick = String.fromCharCode(96);
   var explainSources = [];
   var activeChatId = initialHistory && initialHistory.activeId ? initialHistory.activeId : '';
+  // A pending local-model request is a status, never a chat message. It is
+  // cleared on any new state from the extension and by a watchdog, so an
+  // interrupted cold load cannot leave a permanent "waiting" bubble.
+  var progressTimer = null;
   var slideActive = false;
   var slideIndex = 0;
   var slideMessages = [];
@@ -308,6 +322,28 @@ const SCRIPT = `
   function setContinue(visible) {
     var bar = document.getElementById('continueBar');
     if (bar) { bar.className = visible ? 'continue-bar visible' : 'continue-bar'; }
+  }
+  function setProgress(active, label, text) {
+    var bar = document.getElementById('modelProgress');
+    if (!bar) { return; }
+    if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; }
+    if (!active) {
+      bar.className = 'model-progress';
+      bar.textContent = '';
+      return;
+    }
+    bar.innerHTML = '<span class="label">' + esc(label || 'LOCAL MODEL — loading') +
+      '</span><span class="note">' + esc(text || 'Waiting for the installed loopback model.') + '</span>';
+    bar.className = 'model-progress visible';
+    // Safety net: if the extension host is lost mid-request, no reply or
+    // history update will arrive. Never leave the panel saying "waiting".
+    progressTimer = setTimeout(function () {
+      if (bar.className.indexOf('visible') === -1) { return; }
+      setProgress(false);
+      add('assistant', 'The local-model request did not return before the UI watchdog. '
+        + 'Reload the window and retry, or switch back to offline answers.',
+        'LOCAL MODEL — no response', []);
+    }, 20 * 60 * 1000);
   }
   function add(role, text, label, hints) {
     var box = document.createElement('div');
@@ -840,18 +876,24 @@ const SCRIPT = `
   window.addEventListener('message', function (event) {
     var message = event.data;
     if (!message) { return; }
-    if (message.type === 'snapshot') {
+    if (message.type === 'progress') {
+      setProgress(message.active !== false, message.label || '', message.answer || '');
+    } else if (message.type === 'snapshot') {
+      setProgress(false);
       renderContext(message.state || {});
     } else if (message.type === 'history') {
+      setProgress(false);
       renderHistory(message.history || {});
       renderMessagesFromHistory(message.history || {});
     } else if (message.type === 'reply') {
+      setProgress(false);
       var reply = message.reply || {};
       if (message.persisted !== true) {
         add('assistant', reply.answer || '', reply.label || '', reply.hints || []);
       }
       setContinue(!!reply.continueAvailable);
     } else if (message.type === 'notice') {
+      setProgress(false);
       add('assistant', message.answer || '', message.label || '', message.hints || []);
     } else if (message.type === 'clearContinue') {
       setContinue(false);
@@ -932,6 +974,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '<div id="meta" class="note"></div>',
         '<div id="modelNote" class="note"></div>',
         '<div class="topics" id="topics"></div>',
+        '<div id="modelProgress" class="model-progress" role="status" aria-live="polite"></div>',
         '<div id="messages"></div>',
         '<div class="continue-bar" id="continueBar">',
         '<span class="note">The installed model stopped before finishing this paragraph. Continue this paragraph to let it finish, or cancel to discard the continuation.</span>',

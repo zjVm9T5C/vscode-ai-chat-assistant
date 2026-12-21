@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.9
+
+- Fixed the chat panel getting stuck on `LOCAL MODEL — waiting`. The pending
+  model request is now shown as a transient progress bar rather than a chat
+  message, and it is cleared on any reply, history update, snapshot or notice
+  from the extension. A 20-minute UI watchdog clears it if the extension host
+  is lost mid-request, and Continue uses the same status path.
+- No change to the loopback-only adapter safety rules: the model is still
+  opt-in, checked against `/api/tags` first, and never downloaded by the
+  extension.
+
 ## 0.1.8
 
 - Replaced the old long bundled **Get Hints** reference sheet (algorithm,

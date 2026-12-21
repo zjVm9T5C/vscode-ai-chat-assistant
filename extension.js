@@ -629,24 +629,34 @@ async function answerMessage(message, topic) {
     // local copy and without writing a file.
     await appendMessage('user', message, '', []);
 
-    if (config.enabled) {
+    try {
+        if (config.enabled) {
+            if (currentPanel) {
+                // A status bar, not a chat bubble. A cold load on this CPU-only
+                // host can take many minutes; an interrupted request used to
+                // leave a permanent "LOCAL MODEL — waiting" message because
+                // only a later history re-render removed it.
+                currentPanel.webview.postMessage({
+                    type: 'progress',
+                    active: true,
+                    answer: 'Asking the installed loopback model. On this host a cold reply can take several minutes; the answer will be labelled LOCAL MODEL.',
+                    label: 'LOCAL MODEL — loading'
+                });
+            }
+            try {
+                reply = await sendChat({ host: config.host, port: config.port }, message, topic);
+            } catch (error) {
+                const fallback = offlineReply(message, topic);
+                fallback.label = 'LOCAL MODEL FALLBACK — offline answer (adapter unavailable: ' + error.message + ')';
+                reply = fallback;
+            }
+        } else {
+            reply = offlineReply(message, topic);
+        }
+    } finally {
         if (currentPanel) {
-            currentPanel.webview.postMessage({
-                type: 'notice',
-                answer: 'Asking the installed loopback model. On this host a cold reply can take several minutes; the answer will be labelled LOCAL MODEL.',
-                label: 'LOCAL MODEL — waiting',
-                hints: []
-            });
+            currentPanel.webview.postMessage({ type: 'progress', active: false });
         }
-        try {
-            reply = await sendChat({ host: config.host, port: config.port }, message, topic);
-        } catch (error) {
-            const fallback = offlineReply(message, topic);
-            fallback.label = 'LOCAL MODEL FALLBACK — offline answer (adapter unavailable: ' + error.message + ')';
-            reply = fallback;
-        }
-    } else {
-        reply = offlineReply(message, topic);
     }
 
     const quoted = quotePrefix(message);
@@ -749,25 +759,31 @@ async function continueAnswer() {
         }
         return null;
     }
-    if (currentPanel) {
-        currentPanel.webview.postMessage({
-            type: 'notice',
-            answer: 'Continuing the installed loopback model answer in the same message. This host can take several minutes per step.',
-            label: 'LOCAL MODEL — continuing',
-            hints: []
-        });
-    }
     let reply;
     try {
-        reply = await continueChat(
-            { host: config.host, port: config.port },
-            continuation.context,
-            continuation.topic,
-            continuation.answer
-        );
-    } catch (error) {
-        reply = offlineReply('continue the previous answer', continuation.topic);
-        reply.label = 'LOCAL MODEL FALLBACK — continuation unavailable (adapter unavailable: ' + error.message + ')';
+        if (currentPanel) {
+            currentPanel.webview.postMessage({
+                type: 'progress',
+                active: true,
+                answer: 'Continuing the installed loopback model answer in the same message. This host can take several minutes per step.',
+                label: 'LOCAL MODEL — continuing'
+            });
+        }
+        try {
+            reply = await continueChat(
+                { host: config.host, port: config.port },
+                continuation.context,
+                continuation.topic,
+                continuation.answer
+            );
+        } catch (error) {
+            reply = offlineReply('continue the previous answer', continuation.topic);
+            reply.label = 'LOCAL MODEL FALLBACK — continuation unavailable (adapter unavailable: ' + error.message + ')';
+        }
+    } finally {
+        if (currentPanel) {
+            currentPanel.webview.postMessage({ type: 'progress', active: false });
+        }
     }
     if (reply.repeated) {
         // The model regenerated the same answer. Adding it would duplicate the
