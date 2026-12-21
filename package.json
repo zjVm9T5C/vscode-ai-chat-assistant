@@ -1,8 +1,8 @@
 {
   "name": "ai-chat-assistant",
   "displayName": "AI Chat Assistant (Local / Offline)",
-  "description": "Local chat with clearly-labelled offline answers about Kubernetes state and programming languages, plus a Get Hints button for algorithms, general programming and frameworks. JSON-driven feature auto-config; optional loopback-only adapter; no tokens.",
-  "version": "0.1.7",
+  "description": "Local chat with clearly-labelled offline answers about Kubernetes state and programming languages, plus a Get Hints guide for adding Goal/Environment/Preference/Constraints context. JSON-driven feature auto-config; optional loopback-only adapter; no tokens.",
+  "version": "0.1.8",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -41,7 +41,7 @@
       },
       {
         "command": "aiChat.getHints",
-        "title": "Get Hints (Algorithm / Other / Frameworks)",
+        "title": "Get Hints (How to Ask)",
         "category": "AI Chat"
       },
       {

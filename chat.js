@@ -942,7 +942,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '<div class="composer">',
         '<textarea id="prompt" placeholder="Ask about Kubernetes state, TypeScript, Python, algorithms, frameworks…"></textarea>',
         '<button id="send">Send</button>',
-        '<button id="hints" class="secondary">Get Hints</button>',
+        '<button id="hints" class="secondary" title="Open a local guide for adding Goal/Environment/Preference/Constraints hints">Get Hints</button>',
         '<button id="autoConfig" class="secondary" title="Apply aiChat.autoConfig settings from VS Code JSON">Auto config</button>',
         '<button id="explain" class="secondary" title="Explain pasted code or an error offline">Explain</button>',
         '<button id="makeSlide" class="secondary" title="Slide this chat out from the left">Make slide</button>',

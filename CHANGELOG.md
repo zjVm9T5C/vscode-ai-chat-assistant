@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.8
+
+- Replaced the old long bundled **Get Hints** reference sheet (algorithm,
+  Kubernetes, Salt, 100-item DevOps checklist, public-reference credits) with a
+  short local guide that teaches users to add **Goal**, **Environment**,
+  **Preference** and **Constraints** context before a request.
+- The new guide explains where to put hints (system prompt for persistent
+  instructions, saved settings/memory with consent for user preferences, current
+  message for task-specific hints), includes a copy/edit template, and remains
+  offline with nothing written to disk.
+- Renamed the command title to **Get Hints (How to Ask)**. The hint UI can still
+  be hidden with `aiChat.features.hints=false`.
+
 ## 0.1.7
 
 - Added JSON-driven feature auto-configuration. With

@@ -9,7 +9,7 @@
 const SCHEMA = 'ai-chat-snapshot/v1';
 const REPLY_SCHEMA = 'ai-chat-reply/v1';
 const OFFLINE_LABEL = 'OFFLINE SAMPLE — not a live model';
-const HINTS_LABEL = 'SAMPLE HINTS — offline reference, not model output';
+const HINTS_LABEL = 'HINTS — how to ask clearly (local guide, not model output)';
 const TOPIC_LABEL = 'OFFLINE TOPIC REFERENCE — bundled sample, not model output';
 const DEVELOPER_LABEL = 'OFFLINE DEVELOPER EXPLANATION — labelled sample, not model output';
 const CHAT_EXPORT_LABEL = 'LOCAL CHAT EXPORT — offline copy, not model output';
@@ -219,7 +219,7 @@ function offlineReply(message, topic) {
             source: 'offline',
             label: OFFLINE_LABEL,
             topic: wantedTopic || 'general',
-            answer: 'I am running offline with bundled reference data, not a live model. Ask about Kubernetes state, Pulumi/TypeScript, Python, shell, Salt YAML, algorithms or frameworks — or press Get Hints for a labelled reference sheet.',
+            answer: 'I am running offline with bundled reference data, not a live model. Add a short hint before your question: Goal, Environment, Preference, Constraints. Press Get Hints for a local template you can edit or turn off.',
             hints: ['Try one of the topic chips above', 'Kubernetes: edit, build, preview, up, restart, verify', 'No token or credential is ever sent by this extension']
         };
     }
@@ -293,541 +293,73 @@ function developerExplain(input) {
     };
 }
 
-// Bundled reference hints, distilled from public documentation and Q&A sites
-// (see HINT_SOURCES). This sheet is static and offline: the extension never
-// fetches these pages at runtime. It is labelled sample reference, not model
-// output and not live cluster evidence.
-const HINT_SOURCES = [
-    'Stack Overflow — kubectl status triage, runuser quoting, bounded HTTP reads, Python timeouts.',
-    'Stack Overflow 71317261 — binary search off-by-one: every branch must shrink the interval.',
-    'Stack Overflow 4534342 / 25571359 — why lo + (hi - lo) / 2 avoids midpoint overflow.',
-    'Stack Overflow 48561338 / 37317003 — subPath ConfigMaps do not refresh; rollout restart.',
-    'Stack Overflow 34084689 / 44673957 — CrashLoopBackOff: --previous logs, exit codes, describe.',
-    'Stack Overflow 9548869 / 50799922 — a socket timeout is between bytes, not a total deadline.',
-    'Kubernetes documentation — Debug Pods (kubernetes.io/docs/tasks/debug).',
-    'SaltStack documentation — Best Practices, Formulas and State System (docs.saltproject.io).',
-    'Pulumi documentation — TypeScript, Stacks, Configuration and Secrets Handling (pulumi.com/docs).',
-    'Python documentation — urllib HOWTO and http.client (docs.python.org).',
-    'Public interview reference notes — binary search, sliding window, BFS and DP pitfalls.'
-];
+// Local hint guide. Static and offline: no fetch, no model call, no cluster
+// read, no credentials. Users can edit/copy this text and turn the feature off.
+const HINT_SOURCES = [];
 
 const HINTS = {
-    algorithm: [
-        'Binary search — O(log n), requires sorted input under the same comparison used to search.',
-        'Use an overflow-safe midpoint: lo + (hi - lo) / 2, never (lo + hi) / 2.',
-        'Boundary search — while (lo < hi): hi = mid keeps mid as a candidate; lo = mid + 1 discards it. Never mix the two.',
-        'Pick one bound scheme (closed [lo, hi] or half-open [lo, hi)) and stick with it to avoid off-by-one loops.',
-        'Two pointers — O(n) for sorted-array pair problems; move whichever end the comparison justifies.',
-        'Sliding window — O(n) for contiguous ranges; grow right, shrink left with while (not if), and record the answer at each valid step.',
-        'Window length is right - left + 1; a fixed-size window adds right and removes left in one O(1) step.',
-        'BFS — queue, mark visited on enqueue (not dequeue), snapshot the queue size for levels; shortest unweighted path in O(V + E).',
-        'DFS — stack or recursion; unmark on backtracking and guard cycles before recursing.',
-        'Dynamic programming — write the state as a sentence, then recurrence, base cases and fill order; brute force → memoize → bottom-up.',
-        'Correctness in four lines: define state, initialize, preserve on each step, terminate at the answer.',
-        'Compare with an ordered comparator, not a - b, which can overflow on large values.',
-        'Compute mid inside the loop; a midpoint calculated once before it goes stale as the bounds move.',
-        'The overflow is real: with 32-bit indexes, lo=2000000000 and hi=4000000000 wrap when added; lo + (hi - lo) / 2 stays in range.',
-        'If a branch sets a bound to mid, integer rounding can leave mid unchanged and loop forever; exclude the element just checked.',
-        'Test empty input, one element, duplicates, target below minimum and above maximum.'
+    howToAsk: [
+        'Goal: say what you need. Example: "I get many errors in my code. How do I search errors in the chat?"',
+        'Environment: say where you run it. Example: "I am on Fedora Linux and use the terminal."',
+        'Preference: say the shape of the answer you want. Example: "Add bash commands and show the error position, then explain it."',
+        'Constraints: say what must not happen. Example: "Do not make changes automatically; show commands first."'
     ],
-    kubernetes: [
-        'Triage order: nodes → non-running pods → describe/events → logs, then fix the cause.',
-        'ImagePullBackOff / ErrImagePull: wrong image name or tag, private registry without a pull secret, registry unreachable or rate-limited.',
-        'CrashLoopBackOff: the image pulled but the process exited. Use kubectl logs POD --previous and read the exit code.',
-        'Exit codes: 1 application error, 137 SIGKILL (often OOM), 143 SIGTERM (graceful stop).',
-        'Pending: the scheduler cannot place the pod — resources, taints or an unbound volume.',
-        'CreateContainerConfigError: a referenced ConfigMap or Secret does not exist; nothing to do with the image.',
-        'Events expire after about an hour; the pod Last State in describe keeps the exit code longer.',
-        'kubectl rollout status deployment/NAME --timeout=120s waits; kubectl rollout undo deployment/NAME reverts.',
-        'With a GitOps controller, revert the commit too — a rollback alone gets rolled forward again.',
-        'On this k3s host, ImagePullBackOff for a local image means k3s ctr -n k8s.io images import <tar>.',
-        'Use IfNotPresent for locally imported tags so the node does not try the registry.',
-        'Exit code 0 in CrashLoopBackOff means the main process ended normally and too early; check the command and whether it is meant to stay running.',
-        'Scope events to one pod with kubectl get events --field-selector involvedObject.name=POD; describe the node too when OOMKilled appears.',
-        'kubectl debug pod/POD starts a copy with a shell so you can run the entrypoint by hand without changing the original.',
-        'OOMKilled (137) can come from a too-low container limit even when node memory looks healthy; compare requests with limits.'
+    whereToPut: [
+        'Task-specific hint: put Goal/Environment/Preference/Constraints in the current message.',
+        'Persistent instruction: keep stable rules in the system prompt or extension behavior.',
+        'User preference: save it in settings or memory only with consent, and make it easy to edit or turn off.',
+        'For this extension, feature visibility is controlled by aiChat.features.* / aiChat.autoConfig.* in VS Code settings.'
     ],
-    configDelivery: [
-        'ConfigMap delivery has three paths: env/envFrom (start-time only), directory volume (eventual sync), volume + subPath (never updates).',
-        'subPath bind-mounts the inode at container start; later ConfigMap edits cannot reach it. Verify with stat -c %i inside the pod.',
-        'A directory mount updates the file, but the app must re-read it — Kubernetes delivers data, not reload behavior.',
-        'Checklist: object value → volumeMounts has subPath → cat the file in the container → stat the inode → how the app reads config.',
-        'Automate rollout with a checksum/config annotation inside spec.template.metadata.annotations; top-level metadata does nothing.',
-        'kubectl rollout restart respects RollingUpdate and readiness probes; with Recreate, all pods stop first.',
-        'Environment variables injected from a ConfigMap or Secret are fixed at exec time; changing them requires a restart.',
-        'This host: after a ConfigMap edit, run kubectl rollout restart deployment/demo-web -n pulumi-demo, then rollout status, then curl.',
-        'Volume-mounted ConfigMaps are eventually consistent: kubelet sync period plus cache delay (watch default, ttl, or direct API). Delivery is not instant.',
-        'A subPath mount not receiving updates is documented, expected behaviour, not a cluster bug; recreate the pod or avoid subPath when the file must refresh.',
-        'Kustomize name-hash suffixes give a changed ConfigMap a new object name, which triggers a rollout without a manual restart.'
-    ],
-    pulumi: [
-        'package.json main decides the entrypoint; this project sets main to index.js, so npm run build must run before preview/up.',
-        'Pulumi compiles TypeScript natively; if you own the build, point main at compiled JS and keep tsconfig strict.',
-        'Run pulumi preview on every change so the plan is visible before pulumi up.',
-        'Select the stack explicitly: pulumi stack select organization/k8s-pulumi/dev; settings live in Pulumi.dev.yaml.',
-        'Manage config with pulumi config set, not by hand-editing the YAML; use --secret for sensitive values.',
-        'A Pulumi Output is not a Promise: use .apply() and pulumi.all() instead of awaiting it.',
-        'Treat package-lock.json as infrastructure code and pin provider majors so pulumi up stays reproducible.',
-        'Describe desired state; do not call cloud SDKs imperatively inside the Pulumi program.',
-        'Stack outputs are exported from index.ts and read with pulumi stack output; secrets stay hidden unless --show-secrets.',
-        'Manual kubectl edits can be overwritten by the next pulumi up; change index.ts instead.'
-    ],
-    python: [
-        'urlopen(url, timeout=10) bounds connection work; socket.setdefaulttimeout(10) helps when a library hides the timeout.',
-        'A socket timeout is per operation, not for the whole request; also bound total work.',
-        'Read at most max_bytes + 1 and reject if longer — never trust Content-Length alone; it can be absent or wrong.',
-        'With stream=True, iterate iter_content(chunk_size) and raise once accumulated decoded bytes exceed the cap.',
-        'Catch HTTPError before URLError, because HTTPError is a subclass of URLError.',
-        'For loopback tests, disable proxies with ProxyHandler({}) so an environment proxy cannot redirect 127.0.0.1.',
-        'HTTPConnection(..., max_response_headers=N) limits headers as a denial-of-service guard.',
-        'Parse JSON inside try/except and validate the reply schema before using any field.',
-        'A socket timeout is between received bytes, not a total deadline: urlopen(timeout=10) can take far longer if a server trickles data.',
-        'urlopen returns after the headers; read() is a second blocking stage. A timeout on the call does not bound the body read.',
-        'Timeouts may surface as URLError with reason socket.timeout, or directly as socket.timeout / TimeoutError; catch both shapes.',
-        'For a strict deadline, stream fixed-size chunks and check elapsed wall-clock time; partial bytes can still be useful.',
-        'Bind HTTPServer(("127.0.0.1", port), Handler) — never 0.0.0.0 for a local bridge.',
-        'Never put a token in a request body, header or log line.'
-    ],
-    shellSystemd: [
-        'Use "${variable}": quotes preserve spaces and braces help with "${var}.yml" and "${var:-default}".',
-        'Start scripts with set -euo pipefail so a failed stage does not continue silently.',
-        'Prefer arrays over strings for commands with arguments: declare -a cmd=(runuser -u "$user" -- "$bin"); "${cmd[@]}".',
-        'The su -c string form is re-parsed by the target shell; runuser/sudo with separate arguments avoids that trap.',
-        'sudo -u deploy -H -- sets HOME; runuser keeps most of the caller environment, so pass env HOME=/home/deploy explicitly for kubectl.',
-        'systemd starts units with a clean environment: set Environment= / EnvironmentFile=, WorkingDirectory=, User= and PrivateTmp=.',
-        'Use Type=oneshot for a script that runs once and exits; do not append & to ExecStart.',
-        'systemd-run --uid=deploy --pty gives a transient unit with resource limits and journaled output.',
-        'If systemd cannot execute a script under /tmp, check SELinux AVC denials; a bin_t label may be needed.',
-        'Do not reload nftables outside Salt; Salt owns firewall rules. No GRUB password; do not restart clamd manually.'
-    ],
-    salt: [
-        'SLS describes desired state, not actions; keep state IDs stable and use - name to decouple them from package or file names.',
-        'Dry-run first: state.apply test=True (or state.test). Jinja-driven cmd.run changes bypass test=True.',
-        'Evaluation order is Jinja → YAML → highstate → low state → execution; each stage is unaware of the others.',
-        'Secrets belong in pillar, never grains (a minion can set its own grains) and never in a state visible to every minion.',
-        'Use the mapping form salt["pillar.get"]("foo:bar") rather than attribute access to avoid edge cases.',
-        'top.sls only includes other SLS files and matches targets; it is not a place to define variables.',
-        'Gate cmd.run with unless: or onlyif: or it runs on every highstate and breaks idempotency.',
-        'Prefer file.managed, pkg.installed and service.running over cmd.run whenever a real state module exists.',
-        'Mirror pillar file names to the state they feed, so apache pillar data lives beside the apache state.',
-        'Re-baseline AIDE after intentional /etc or /usr changes, then re-run aide-check.service.'
-    ],
-    other: [
-        'Quote shell variables; never use unquoted expansions in privileged scripts.',
-        'Run kubectl as marootiyiy; root reads /root/.kube and fails.',
-        'Bound every network call with a timeout and a maximum response size.',
-        'Never put tokens, passphrases or keys in ConfigMaps or Pulumi config.',
-        'After an intentional /etc or /usr change, re-baseline AIDE, then re-run aide-check.service.',
-        'Run host backup first and AI backup strictly afterwards; never set a local BACKUP_REMOTE.',
-        'Do not weaken SSH without approval; key-only, with no temporary password window left applied.',
-        'Keep adapters loopback-only on unprivileged ports, with no credentials by default.',
-        'Sample and model text is a hint, never evidence of live cluster state.'
-    ],
-    frameworks: [
-        'Kubernetes — Deployment, Service, Ingress, ConfigMap; Pulumi owns them.',
-        'Pulumi — TypeScript program compiled to index.js; state under ~/.pulumi/state.',
-        'Traefik — ingress class; nip.io resolves name.<ip>.nip.io without /etc/hosts edits.',
-        'FastAPI / Express — keep secrets out of frontends and static assets.',
-        'Salt — owns firewall rules; do not run systemctl reload nftables.',
-        'VS Code local extensions — sample by default, loopback only, no credential reads.',
-        'Pin framework versions and keep a lockfile so rebuilds are reproducible.',
-        'Ingress is for external HTTP(S); ClusterIP is internal only — expose only what is needed.'
-    ],
-    studyHabits: [
-        'Trace two full iterations on paper before trusting a loop: write lo, hi and mid after every branch.',
-        'State the loop invariant in one sentence, then check it holds before the loop, is preserved by each step, and is sufficient to stop.',
-        'For every algorithm, test empty input, one element, duplicates, and values just outside the expected range.',
-        'When a pod or script fails, gather evidence in order: status, describe, events, previous logs, then change one thing at a time.',
-        'Keep a short mistake log: write the bug and the single observation that exposed it. That beats rereading notes.',
-        'Explain the fix out loud in two sentences. If you cannot, the cause is still unknown.',
-        'A distilled study hint is an aid, not proof: verify against local evidence or the actual error before acting.'
+    goodHabits: [
+        'Keep hints short and specific; remove details that do not affect the answer.',
+        'Include the exact error text, file path, or command when relevant.',
+        'Say what you already tried so the answer does not repeat it.',
+        'Ask for one step at a time when the task is risky.',
+        'Turn hints off or edit them when they are no longer useful.'
     ]
 };
 
 const HINT_SECTIONS = [
-    { key: 'algorithm', title: 'Algorithm hints' },
-    { key: 'kubernetes', title: 'Kubernetes / k3s triage hints' },
-    { key: 'configDelivery', title: 'ConfigMap delivery and rollout hints' },
-    { key: 'pulumi', title: 'TypeScript / Pulumi hints' },
-    { key: 'python', title: 'Python and loopback I/O hints' },
-    { key: 'shellSystemd', title: 'Shell and systemd hints' },
-    { key: 'salt', title: 'YAML / SLS / Salt hints' },
-    { key: 'other', title: 'Other (general programming and host safety) hints' },
-    { key: 'frameworks', title: 'Framework hints' },
-    { key: 'algorithmPitfalls', title: 'Algorithm pitfalls worth memorising' },
-    { key: 'studyHabits', title: 'Study method and evidence habits' },
-    { key: 'devopsChecklist', title: 'DevOps practice checklist (100 explained items)' }
+    { key: 'howToAsk', title: 'How to add hints to a request' },
+    { key: 'whereToPut', title: 'Where to put hints' },
+    { key: 'goodHabits', title: 'Good habits' }
 ];
-
-// A compact pitfall list kept separate so the main algorithm section stays
-// readable. Distilled from public interview reference notes.
-HINTS.algorithmPitfalls = [
-    'Binary search: mixing inclusive and exclusive bounds causes skipped indexes or infinite loops.',
-    'Binary search: with duplicates, decide whether you need any match, the leftmost, or the rightmost.',
-    'Sliding window: shrink with while, not if — one removal may not restore validity.',
-    'Sliding window: never reset left to zero on invalidity; that destroys the O(n) bound.',
-    'BFS: marking visited on dequeue lets duplicate nodes flood the queue; mark on enqueue.',
-    'BFS: reading queue length inside the level loop mixes levels; snapshot the size first.',
-    'Binary search: compute mid inside the loop body, not once before it; a stale mid is a classic infinite-loop cause.',
-    'Binary search: setting a bound to mid when rounding floors toward that bound repeats mid forever; use mid - 1 or mid + 1 to exclude it.',
-    'DP: an impossible sentinel can look like a real answer or overflow when incremented.',
-    'DP: check whether the optimum is max(dp) over all states rather than dp[n-1].',
-    'Greedy vs DP: greedy never stores overlapping subanswers; do not confuse the two.'
-];
-
-// A 100-item DevOps practice checklist supplied by the owner. Each entry keeps
-// the owner's original number and title and adds an original explanation. It is
-// bundled static text only: no fetch, no model call, no file write, no token or
-// credential read. It cannot change any host configuration by itself.
-const DEVOPS_CHECKLIST = [
-    { group: "Teamwork and ownership", n: 1,
-      title: "Share responsibility for software from planning through production.",
-      detail: "Ownership ends at 'it works on my machine' only if the same team also carries the pager. Keep the same people involved from design through incident response so decisions include operational reality." },
-    { n: 2,
-      title: "Agree on shared outcomes across development and operations.",
-      detail: "Write one goal both groups recognise, such as a deployment failure rate or recovery time, instead of separate 'ship features' and 'keep uptime' targets. Shared measures stop each side optimising at the other's expense." },
-    { n: 3,
-      title: "Include operations input during design, not only after launch.",
-      detail: "Ask who will run, patch and debug the service before the design is frozen. A short review of logs, restarts and rollback paths is far cheaper than a production incident at 02:00." },
-    { n: 4,
-      title: "Give teams clear ownership of the services they build.",
-      detail: "Name the team that owns each service in a visible catalogue or README. Ambiguous ownership turns small faults into long incidents because nobody is sure who may act." },
-    { n: 5,
-      title: "Make service owners easy to identify.",
-      detail: "Put an owner, an escalation contact and a runbook link beside each service definition. On this host that can be a short label in the k3s deployment metadata and the project README." },
-    { n: 6,
-      title: "Discuss process problems without assigning personal blame.",
-      detail: "Describe the sequence of events and the missing safeguard, not the person who pressed the key. Blameless reviews get honest details; blame makes people hide the facts you need." },
-    { n: 7,
-      title: "Hold brief, regular cross-functional planning sessions.",
-      detail: "A short weekly checkpoint with development, operations and security surfaces conflicts while they are still cheap to fix. Keep it time-boxed and leave with a few explicit decisions." },
-    { n: 8,
-      title: "Include security and QA in the delivery process.",
-      detail: "Bring them into design and review rather than using them as a final gate. Late security findings force rework; early ones become ordinary design constraints." },
-    { n: 9,
-      title: "Document who handles each operational responsibility.",
-      detail: "List a named owner and a backup for backups, SSH access, certificates, AIDE re-baselining and cluster upgrades. A responsibility without a name is usually a responsibility nobody performs." },
-    { n: 10,
-      title: "Keep handoffs explicit when teams must hand work over.",
-      detail: "Record the current state, open risks and the next action in writing. A verbal 'it is done' handoff loses the context that made the work safe in the first place." },
-    { n: 11,
-      title: "Ask teammates what slows them down.",
-      detail: "Friction is often invisible to the person who designed the process. Ask directly, then remove one concrete obstacle rather than launching a broad programme." },
-    { n: 12,
-      title: "Share useful lessons across teams.",
-      detail: "A fix found in one service is usually relevant to three others. Write it where the next team will find it, not only in a chat thread that scrolls away." },
-    { n: 13,
-      title: "Avoid making one person the only expert in a service.",
-      detail: "If one person holds all the knowledge, every change and every outage depends on their availability. Pair on tasks and keep the runbook current so expertise spreads." },
-    { n: 14,
-      title: "Pair teammates on unfamiliar operational tasks.",
-      detail: "Two people catch assumptions that one person misses and both learn the procedure. Rotate the pair so the skill does not stay with the original owner." },
-    { n: 15,
-      title: "Make team goals visible to everyone involved.",
-      detail: "Put current goals and their measures where any contributor can read them. Hidden goals produce work that looks busy but does not improve reliability." },
-    { n: 16,
-      title: "Resolve disagreements using evidence and agreed priorities.",
-      detail: "Bring metrics, incident records and the agreed priority order to the discussion. Opinion-only debates restart every time the same conflict appears." },
-    { n: 17,
-      title: "Involve the people who operate a system in major changes.",
-      detail: "The operator knows which alerts are noisy and which rollback is realistic. Their objections are data about production, not resistance to change." },
-    { n: 18,
-      title: "Give teams time to improve their delivery process.",
-      detail: "Reserve a small, protected slice of each cycle for tool and pipeline work. Without it, improvement is always postponed behind feature pressure." },
-    { n: 19,
-      title: "Treat reliability as a shared product requirement.",
-      detail: "Write reliability expectations alongside functional requirements, with a measurable target. Reliability that is nobody's explicit requirement loses every trade-off." },
-    { n: 20,
-      title: "Review whether team boundaries are creating delays.",
-      detail: "If every change needs three teams, the boundary costs more than it protects. Adjust ownership or add a small shared path instead of adding more coordination meetings." },
-
-    { group: "Automation and delivery", n: 21,
-      title: "Automate repetitive build steps.",
-      detail: "Anything run the same way on every commit is a candidate: compile, test, lint, package. Automation makes the result reproducible and frees attention for steps that need judgement." },
-    { n: 22,
-      title: "Run tests automatically when code changes.",
-      detail: "A test that only runs when someone remembers is a test that will miss the next regression. Tie it to the change event so failure is immediate and cheap to fix." },
-    { n: 23,
-      title: "Make deployments repeatable.",
-      detail: "The same input should produce the same result on every run, with no undocumented manual corrections. Repeatability is what makes rollback and disaster recovery believable." },
-    { n: 24,
-      title: "Store deployment scripts with the application code.",
-      detail: "When scripts live beside the code they change with it and are reviewed together. A separate, untracked script directory drifts until it no longer matches the service." },
-    { n: 25,
-      title: "Automate routine environment setup.",
-      detail: "Use configuration management or a template for the frequent, boring setup work. Manual setup creates snowflake environments that behave differently from each other." },
-    { n: 26,
-      title: "Use configuration management instead of undocumented manual changes.",
-      detail: "On this host Salt owns configuration; a hand-edited file will be overwritten or forgotten. Put the change in a state so the desired state is reviewable and repeatable." },
-    { n: 27,
-      title: "Keep infrastructure changes reviewable.",
-      detail: "Represent infrastructure as text in version control so a diff shows exactly what will change. A change you cannot review is a change you cannot safely roll back." },
-    { n: 28,
-      title: "Automate checks that people frequently forget.",
-      detail: "Forgetting is a design problem, not a discipline problem. Turn the forgotten check into a pipeline step so the process enforces it." },
-    { n: 29,
-      title: "Make failed automation stop safely and report why.",
-      detail: "Fail fast with a clear message rather than continuing in a half-configured state. Silent partial success is worse than an obvious failure because it hides the damage." },
-    { n: 30,
-      title: "Remove obsolete pipeline steps.",
-      detail: "Old steps slow builds and can fail for reasons unrelated to the current code. Review the pipeline periodically and delete what no longer protects anything." },
-    { n: 31,
-      title: "Keep build and deployment instructions in version control.",
-      detail: "Instructions in a wiki drift away from the code; instructions in the repository are reviewed with it. The README should describe the same commands the pipeline actually runs." },
-    { n: 32,
-      title: "Make the release process consistent across teams.",
-      detail: "A common release shape makes it easier to help another team during an incident. Keep service-specific details in configuration, not in a different process for every team." },
-    { n: 33,
-      title: "Test automation itself after changing it.",
-      detail: "A changed pipeline is itself a change to production behaviour. Run it against a safe target and confirm it still fails for the reasons you expect." },
-    { n: 34,
-      title: "Prefer small, automated changes over large manual releases.",
-      detail: "Small changes limit the blast radius and make the cause of a failure obvious. Large manual releases compress many risks into one hard-to-debug event." },
-    { n: 35,
-      title: "Record deployment outcomes automatically.",
-      detail: "A log of what was deployed, when and by whom lets you correlate incidents with changes. Without it, post-release debugging starts from guesswork." },
-    { n: 36,
-      title: "Make routine tasks self-service when safe.",
-      detail: "If a task is frequent and low risk, give the people who need it a guarded way to do it themselves. Removing a ticket queue removes a delay and a context switch." },
-    { n: 37,
-      title: "Avoid automating a process before understanding it.",
-      detail: "Automation faithfully reproduces a bad process and makes it harder to change. Run it manually once, write down the decisions, then encode those decisions." },
-    { n: 38,
-      title: "Replace fragile scripts with maintained, tested tools.",
-      detail: "A script that only its author understands becomes a liability when that author is away. Prefer tools with tests, documentation and a clear owner." },
-    { n: 39,
-      title: "Alert the responsible team when automation fails.",
-      detail: "A failed pipeline that nobody sees becomes a silent gap in delivery. Route the alert to the team that can fix it, with enough context to start." },
-    { n: 40,
-      title: "Review manual steps and decide which are worth automating.",
-      detail: "Not every manual step deserves automation; rare, judgement-heavy steps may stay human. The review keeps automation focused on frequent, error-prone work." },
-
-    { group: "Standards and developer experience", n: 41,
-      title: "Provide a documented, recommended way to start a service.",
-      detail: "A paved-path template with logging, health checks and deployment wired up removes dozens of small decisions. Developers then spend their attention on the service itself." },
-    { n: 42,
-      title: "Use sensible defaults for new projects.",
-      detail: "Defaults encode the choices that are right most of the time: timeouts, loopback binding, no secrets in config. Safe defaults prevent the common mistake before anyone has to review it." },
-    { n: 43,
-      title: "Make approved tools easy to find and use.",
-      detail: "A standard nobody can locate is not a standard. Publish a short, maintained list with one command or link for each approved tool." },
-    { n: 44,
-      title: "Offer reusable templates for common tasks.",
-      detail: "Templates turn repeated setup into a single reviewed starting point. Keep them small and update them when the underlying platform changes." },
-    { n: 45,
-      title: "Keep setup instructions short and tested.",
-      detail: "Long setup guides are skipped or followed incorrectly. Test the instructions on a clean machine and cut every step that is not required." },
-    { n: 46,
-      title: "Remove unnecessary approval steps.",
-      detail: "Each approval adds waiting and a context switch without necessarily adding safety. Keep approvals where risk is real and replace the rest with automated checks." },
-    { n: 47,
-      title: "Explain why a standard exists, not just what it requires.",
-      detail: "People follow a rule they understand and adapt it correctly when circumstances differ. Put the incident or risk that motivated the standard next to the rule." },
-    { n: 48,
-      title: "Make the secure option the convenient option.",
-      detail: "If the secure path is harder, people will route around it under deadline pressure. Build the safe choice into the template so it is also the easiest one." },
-    { n: 49,
-      title: "Use consistent names for services and environments.",
-      detail: "Consistent naming makes dashboards, alerts and runbooks predictable. When names differ between systems, operators waste time translating them during incidents." },
-    { n: 50,
-      title: "Publish examples of well-maintained internal projects.",
-      detail: "A concrete example teaches more than an abstract standard. Point to a real service that shows the expected structure, tests and runbook." },
-    { n: 51,
-      title: "Provide clear paths for requesting exceptions.",
-      detail: "Exceptions will happen; a hidden process pushes them into informal workarounds. Make the request short, explicit and recorded so the risk stays visible." },
-    { n: 52,
-      title: "Review standards when they repeatedly block useful work.",
-      detail: "A standard that constantly slows safe work has outlived its purpose. Use the exceptions you receive as evidence for revising it." },
-    { n: 53,
-      title: "Keep onboarding materials current.",
-      detail: "Stale onboarding guides cause new team members to ask the same questions and make the same mistakes. Assign an owner and check the guide after each platform change." },
-    { n: 54,
-      title: "Make common commands easy to discover.",
-      detail: "Put the handful of commands people need every week in one place, with what each does. Discovery time is pure friction and grows with team size." },
-    { n: 55,
-      title: "Provide a simple way to ask for platform help.",
-      detail: "A known channel with a clear expectation of response time prevents people from guessing or duplicating work. Publish it where the work happens, not in a separate portal." },
-    { n: 56,
-      title: "Tell teams when shared tools change.",
-      detail: "A shared tool is a dependency for many teams; a silent change breaks them all at once. Announce the change, the impact and the rollback path before and after." },
-    { n: 57,
-      title: "Prefer paved paths over rigid one-size-fits-all rules.",
-      detail: "A good default path with a documented alternative handles variety without chaos. Rigid rules force teams to break them silently when their needs differ." },
-    { n: 58,
-      title: "Let teams choose alternatives when requirements justify them.",
-      detail: "Allow a different tool when the team can state the requirement and the risk. The stated requirement then becomes useful evidence for improving the default path." },
-    { n: 59,
-      title: "Measure developer friction, not just tool adoption.",
-      detail: "High adoption can mean people were required to use a tool, not that it helped. Track time to first working service or steps per release to see the real effect." },
-    { n: 60,
-      title: "Fix confusing workflows before adding more documentation.",
-      detail: "Extra documentation around a confusing workflow describes the confusion rather than removing it. Simplify the flow first, then document the shorter version." },
-
-    { group: "Feedback and reliability", n: 61,
-      title: "Monitor services in ways that reflect user experience.",
-      detail: "A process can be up while requests fail or time out. Measure what a user sees, such as success rate and latency, alongside host-level health." },
-    { n: 62,
-      title: "Make important service health visible to the team.",
-      detail: "A dashboard nobody looks at does not improve reliability. Put the few signals that drive decisions somewhere the team sees them during normal work." },
-    { n: 63,
-      title: "Route alerts to people able to act on them.",
-      detail: "An alert sent to a generic channel waits for someone to notice and find the owner. Send it to the team that can change the service, with a clear first action." },
-    { n: 64,
-      title: "Remove alerts that are noisy or unactionable.",
-      detail: "Repeated alerts without a response teach people to ignore the channel. Each alert should correspond to a decision someone can make today." },
-    { n: 65,
-      title: "Review incidents to identify system improvements.",
-      detail: "The useful output of an incident is a change that makes the same failure less likely or easier to see. End the review with a small number of owned actions." },
-    { n: 66,
-      title: "Share incident findings with affected teams.",
-      detail: "Other services often share the same dependency or pattern. Publishing the finding lets them check their own systems before they fail the same way." },
-    { n: 67,
-      title: "Track recurring failures until their causes are addressed.",
-      detail: "A repeated alert is evidence that the last fix treated a symptom. Keep it on a visible list until the underlying cause is removed or explicitly accepted." },
-    { n: 68,
-      title: "Test recovery procedures before an emergency.",
-      detail: "A restore step that has never been run is a hypothesis, not a plan. Practise it on a safe copy so the real incident is execution, not discovery." },
-    { n: 69,
-      title: "Make rollback or recovery options clear.",
-      detail: "During an incident nobody wants to invent a recovery path. Write the rollback command and its expected effect next to the release procedure." },
-    { n: 70,
-      title: "Define what “healthy” means for each service.",
-      detail: "Without a definition, 'it looks fine' means different things to different people. Pick a few measurable signals and record the threshold that counts as healthy." },
-    { n: 71,
-      title: "Use customer reports as operational feedback.",
-      detail: "Users often notice degradation before thresholds do. Treat their reports as monitoring input and check whether your signals should have caught the same problem." },
-    { n: 72,
-      title: "Add monitoring when a failure reveals a visibility gap.",
-      detail: "If an incident was hard to diagnose, the missing observation is itself a defect. Add the signal as part of the fix so the next diagnosis is faster." },
-    { n: 73,
-      title: "Check whether alerts arrive quickly enough to be useful.",
-      detail: "An alert that fires after users have already complained did not protect them. Compare alert time with user impact and adjust the threshold or the detection path." },
-    { n: 74,
-      title: "Keep operational dashboards focused on decisions.",
-      detail: "A dashboard with every metric hides the ones that matter. Keep the display to signals that would cause someone to act, and link to detail for investigation." },
-    { n: 75,
-      title: "Include reliability checks in release planning.",
-      detail: "Add rollback, monitoring and recovery to the definition of done for a release. A feature that cannot be safely reverted is not ready." },
-    { n: 76,
-      title: "Make it easy to report a production issue.",
-      detail: "A hard reporting path means problems are discovered late and with less context. Publish one clear channel and ask for the minimal useful details." },
-    { n: 77,
-      title: "Record significant changes so teams can correlate them with incidents.",
-      detail: "Deployments, config edits and schema changes are the usual suspects after a regression. A change log turns 'what changed?' from a guessing game into a lookup." },
-    { n: 78,
-      title: "Review service performance after major releases.",
-      detail: "A release can pass tests and still make the service slower or noisier. Check the key signals after the rollout, not only before it." },
-    { n: 79,
-      title: "Keep runbooks concise and usable under pressure.",
-      detail: "A long runbook is hard to follow during an incident. Put the first diagnostic steps and the safe recovery action at the top, with detail below." },
-    { n: 80,
-      title: "Improve systems based on real incident evidence.",
-      detail: "Prioritise the failure that actually happened over hypothetical risks. Evidence makes the improvement easier to justify and more likely to address the real problem." },
-
-    { group: "Learning and improvement", n: 81,
-      title: "Run small experiments before committing to a large process change.",
-      detail: "A small trial shows the local friction and unintended effects before you roll the change out everywhere. Keep it short and define what you will observe." },
-    { n: 82,
-      title: "Write down what an experiment is intended to teach.",
-      detail: "Without a written question, any outcome can be claimed as success. State the hypothesis and the measure before you start so the result is honest." },
-    { n: 83,
-      title: "Review whether changes improved delivery or reliability.",
-      detail: "A process change is not an improvement just because it was adopted. Compare the measure you recorded before with the one after, and keep or revert accordingly." },
-    { n: 84,
-      title: "Share failures as learning, while protecting people from blame.",
-      detail: "The facts of a failure are valuable; personal blame drives them underground. Publish the sequence and the safeguard that was missing, not names or punishment." },
-    { n: 85,
-      title: "Make time to pay down recurring operational friction.",
-      detail: "Small annoyances that cost minutes each day add up to a large tax. Reserve regular time to remove the top one or two, and record what you removed." },
-    { n: 86,
-      title: "Turn repeated troubleshooting into a documented fix.",
-      detail: "If you have solved the same problem three times, write the steps once. The note saves the next person time and gives you a candidate for automation." },
-    { n: 87,
-      title: "Review processes after significant changes in team or system needs.",
-      detail: "A process designed for three people may fail at thirty, and a service added last year may change the on-call load. Revisit the assumptions when the context changes." },
-    { n: 88,
-      title: "Ask users of internal tools what is missing.",
-      detail: "Tool owners see features; users see the steps that still require a workaround. Ask what they had to do outside the tool and treat that as the backlog." },
-    { n: 89,
-      title: "Test new tools with a limited, representative use case.",
-      detail: "A pilot with a typical workload reveals integration and learning costs that a demo hides. Choose one real team or service, and agree in advance how you will judge it." },
-    { n: 90,
-      title: "Retire tools that no longer provide enough value.",
-      detail: "Unused tools still need patches, access reviews and explanations. When a tool stops earning its keep, migrate its last users and remove it deliberately." },
-    { n: 91,
-      title: "Compare expected outcomes with actual outcomes.",
-      detail: "Plans often assume a smoother path than reality. Writing the expectation down makes the gap visible and turns it into a useful lesson." },
-    { n: 92,
-      title: "Keep lessons from incidents accessible to future teams.",
-      detail: "A lesson in a chat log disappears when people leave or scroll away. Store it with the service or in a maintained index so new owners can find it." },
-    { n: 93,
-      title: "Reward useful improvements, not only visible launches.",
-      detail: "If only launches are celebrated, reliability work looks optional. Recognise the person who removed an alert, shortened a release or fixed a recurring fault." },
-    { n: 94,
-      title: "Revisit assumptions when evidence changes.",
-      detail: "A decision can be correct for old data and wrong today. When monitoring or incidents contradict the assumption, re-open the decision rather than defending it." },
-    { n: 95,
-      title: "Make improvement work part of normal planning.",
-      detail: "Improvement that depends on spare time will not happen during a busy quarter. Put a small, explicit allocation in every planning cycle." },
-    { n: 96,
-      title: "Track whether fixes prevent the same issue from recurring.",
-      detail: "A closed ticket is not proof that the problem is gone. Check the same signal after a few weeks and record whether the fix held." },
-    { n: 97,
-      title: "Share successful practices without requiring every team to copy them.",
-      detail: "A practice that worked in one context is a useful option, not a universal rule. Describe the conditions where it helped so others can judge the fit." },
-    { n: 98,
-      title: "Improve one bottleneck at a time.",
-      detail: "Changing several things at once hides which change helped and creates new risks. Find the current constraint, fix it, then measure before moving to the next." },
-    { n: 99,
-      title: "Check whether a process change made work easier for its users.",
-      detail: "The people who designed a process are often the last to feel its friction. Ask the users directly and use their answer as the success measure." },
-    { n: 100,
-      title: "Treat DevOps as an ongoing way of working, not a finished project.",
-      detail: "There is no final state where improvement stops being needed. Systems, people and risks keep changing, so the review loop itself is the durable practice." }
-];
-
-HINTS.devopsChecklist = DEVOPS_CHECKLIST;
 
 // Opens as an untitled document; the extension never writes it to disk.
-// Every section is bundled text: no fetch, no model call, no cluster read.
 function hintsDocumentText() {
     const lines = [
         '# ' + HINTS_LABEL,
         '',
-        'This is a static reference sheet produced by the local AI Chat Assistant.',
-        'It is not model output, not cluster state, and contains no credentials.',
-        'The extension does not contact these sources at runtime. These are original',
-        'distilled study notes from public questions and docs, not copied answers.',
-        'Verify any host action against local evidence.',
+        'This is a local, static guide. It is not model output and not live system evidence.',
+        'Copy or edit it for your task. You can hide Get Hints with aiChat.features.hints=false.',
+        '',
+        '## How to add hints to a request',
+        '',
+        'Add short, relevant context before the request:',
+        '',
+        '- **Goal:** "I get many errors in my code. How do I search errors in the chat?"',
+        '- **Environment:** "I am on Fedora Linux and use the terminal."',
+        '- **Preference:** "Add bash commands and show the error position, then explain it."',
+        '- **Constraints:** "Do not make changes automatically; show commands first."',
+        '',
+        '## Where to put hints',
         ''
     ];
-    for (const section of HINT_SECTIONS) {
-        lines.push('## ' + section.title, '');
-        let group = '';
-        for (const item of (HINTS[section.key] || [])) {
-            if (typeof item === 'string') {
-                lines.push('- ' + item);
-                continue;
-            }
-            if (item.group && item.group !== group) {
-                group = item.group;
-                lines.push('### ' + group, '');
-            }
-            lines.push('**' + item.n + '. ' + item.title + '**', '', item.detail, '');
-        }
-        lines.push('');
+    for (const item of HINTS.whereToPut) {
+        lines.push('- ' + item);
     }
-    lines.push('## Kubernetes state reminder', '');
-    lines.push('- Namespace: pulumi-demo; deployment: demo-web (2 replicas).');
-    lines.push('- Stack: organization/k8s-pulumi/dev; project: ~/k8s-pulumi.');
-    lines.push('- Edit index.ts → npm run build → pulumi preview → pulumi up → rollout restart → verify.');
-    lines.push('- subPath mounts do not refresh after ConfigMap updates.');
-    lines.push('');
-    lines.push('## Public references consulted (not fetched by the extension)', '');
-    for (const source of HINT_SOURCES) {
-        lines.push('- ' + source);
+    lines.push('', '## Good habits', '');
+    for (const item of HINTS.goodHabits) {
+        lines.push('- ' + item);
     }
-    lines.push('');
+    lines.push('', '## Template (copy/edit)', '',
+        'Goal:',
+        'Environment:',
+        'Preference:',
+        'Constraints:',
+        '',
+        'Request:',
+        '');
     return lines.join('\n');
 }
 
@@ -886,7 +418,6 @@ module.exports = {
     HINTS,
     HINT_SECTIONS,
     HINT_SOURCES,
-    DEVOPS_CHECKLIST,
     KNOWLEDGE,
     createSampleSnapshot,
     offlineReply,

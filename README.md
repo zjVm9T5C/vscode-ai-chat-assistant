@@ -3,9 +3,8 @@
 A standalone, local-only VS Code extension for this hardened host. It provides a
 labelled offline chat about Kubernetes/k3s state, TypeScript/Pulumi, Python,
 shell, YAML/Salt, algorithms and frameworks, plus a **Get Hints** button that
-opens an untitled Markdown reference sheet with 12 sections and more than 80
-distilled hints covering algorithms, Kubernetes triage, ConfigMap delivery,
-Pulumi, Python I/O, shell/systemd, Salt, general safety and frameworks.
+opens an untitled Markdown guide for adding short Goal/Environment/Preference/
+Constraints hints to a request.
 
 ## What it does
 
@@ -107,23 +106,18 @@ Pulumi, Python I/O, shell/systemd, Salt, general safety and frameworks.
   resets the limit.
 - **Get Hints** (`aiChat.getHints`) opens a new untitled Markdown document from
   `hintsDocumentText()`. It starts with
-  `SAMPLE HINTS — offline reference, not model output`. **Nothing is written to
-  disk.** The hints were distilled from public documentation and Q&A sources
-  (Stack Overflow, Kubernetes, SaltStack, Pulumi and Python docs); the sheet
-  credits the specific Stack Overflow questions at the end and states that the
-  extension never fetches them. Notes are written as original study summaries,
-  not copied answers. The sheet covers algorithms, Kubernetes/k3s triage,
-  ConfigMap delivery, Pulumi, Python loopback I/O, shell/systemd, Salt,
-  frameworks, algorithm pitfalls and a **Study method and evidence habits**
-  section (trace two iterations, state the invariant, gather evidence in order,
-  keep a mistake log, explain the fix out loud). It also contains a
-  **DevOps practice checklist of 100 items**, numbered exactly as supplied by
-  the owner, grouped into Teamwork and ownership, Automation and delivery,
-  Standards and developer experience, Feedback and reliability, and Learning
-  and improvement. Every item has its own explanation of what it means and why
-  it helps; the checklist is static advice, not a command list and not a
-  change to this host. The topic chips and chat replies carry the same improved
-  hints inline.
+  `HINTS — how to ask clearly (local guide, not model output)`. **Nothing is
+  written to disk.** The old long reference sheet (algorithm/Kubernetes/Salt/
+  DevOps checklist) has been removed from this version. The guide now explains
+  how to add task-specific context before a request:
+  - **Goal:** say what you need.
+  - **Environment:** say where you run it.
+  - **Preference:** say the answer shape you want.
+  - **Constraints:** say what must not happen.
+  It also explains where to put each kind of hint: system prompt for persistent
+  instructions, saved settings/memory with consent for user preferences, and the
+  current message for task-specific hints. The guide is easy to copy, edit, and
+  turn off with `aiChat.features.hints=false`.
 - Clicking a topic chip (for example **Algorithms**) now shows a complete,
   deterministic reference answer for that topic immediately, labelled
   `OFFLINE TOPIC REFERENCE — bundled sample, not model output`. Algorithm
@@ -243,7 +237,7 @@ Added by **Ops Keybindings**:
 | --- | --- |
 | `aiChat.open` | Command Palette (`Ctrl+Shift+P`) → type `Open AI Chat Assistant`; opens or focuses the chat panel. |
 | `aichat.open` | Lowercase alias for the same command, for owners who type `aichat.open` exactly. |
-| `aiChat.getHints` | Opens the local, labelled hints reference sheet. |
+| `aiChat.getHints` | Opens a local guide for adding Goal/Environment/Preference/Constraints hints. |
 | `aichat.getHints` | Lowercase alias for the hints command. |
 | `aiChat.autoConfig` | Applies `aiChat.autoConfig.*` from VS Code JSON to `aiChat.features.*`. |
 | `aichat.autoConfig` | Lowercase alias for the auto-config command. |

@@ -827,7 +827,7 @@ async function getHints() {
     if (currentPanel) {
         currentPanel.webview.postMessage({
             type: 'notice',
-            answer: HINTS_LABEL + ' opened in an untitled document. Algorithm, Kubernetes, Pulumi, Python, shell, Salt, framework, study-method hints and a 100-item explained DevOps checklist are included; nothing was written to disk.',
+            answer: HINTS_LABEL + ' opened in an untitled document. It shows a local template for Goal, Environment, Preference, and Constraints. Nothing was written to disk.',
             label: HINTS_LABEL,
             hints: []
         });
