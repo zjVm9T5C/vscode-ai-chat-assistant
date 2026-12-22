@@ -11,17 +11,21 @@ It uses the same loopback endpoint and model as
 - Transport: plain `http:` (no TLS, no credentials) to a loopback host.
 - Allowed hosts: `127.0.0.1`, `localhost`, `::1`. Any other host is rejected.
 - Allowed port: unprivileged integer `1024`–`65535` (default `11434`).
-- Pre-flight: `GET /api/tags` must list
-  `hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M`. If it does not, the request
-  fails closed with `local model is not installed; no download was attempted`.
+- Model: `aiChat.adapter.model`, default
+  `hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M` (0.49 GB). The previously
+  used 3B model (2.1 GB) repeatedly failed to finish loading on this
+  memory-constrained CPU-only host (`llama-server not responding`, 499/500).
+  The 0.5B model cold-loaded in ~66 s and answered `OK`. Any configured model
+  must still be listed by `/api/tags`; no download is ever attempted.
+- Pre-flight: `GET /api/tags` must list the selected model. If it does not,
+  the request fails closed with `local model is not installed; no download was
+  attempted`.
 - Chat: `POST /api/generate` with `stream: false`, `temperature: 0`,
   `num_predict: 48`, `num_ctx: 512`, `keep_alive: '30m'`, and a prompt shorter
   than 8 KiB. The keep-alive keeps the already-installed model resident so
   follow-up replies avoid a cold load.
 - Timeout: 900000 ms. Maximum response body: 256 KiB. Answer truncated to
-  4000 characters. The longer bound is required on this CPU-only host: the 3B
-  model measured ~321 s to load and ~4.8 s/token when warm. The previous
-  420000 ms bound could fail on the first request during a cold load.
+  4000 characters.
 - No authorization header is sent. No file, environment variable, credential,
   Pulumi state or cluster state is read.
 - A reply is wrapped as `ai-chat-reply/v1` with `source: local-ollama` and a
@@ -249,13 +253,14 @@ adapter still requires one of the two explicit opt-ins above.
 
 ## Important limitations
 
-- The 3B model cold load measured about 321 s on this host and generation about
-  4.8 s per warm token. Enabling the model warms it in the background and each
-  request sets `keep_alive: '30m'`, but a first answer can still take several
-  minutes. The webview posts a `LOCAL MODEL — waiting` notice while it waits.
-  If the request still fails, the extension falls back to an answer labelled
+- The default 0.5B model cold-loaded in ~66 s on this host. Enabling the model
+  warms it in the background and each request sets `keep_alive: '30m'`. The
+  webview shows a transient `LOCAL MODEL — loading` progress bar (with a
+  20-minute watchdog) rather than a chat bubble while it waits. If the request
+  fails, the extension falls back to an answer labelled
   `LOCAL MODEL FALLBACK — offline answer (adapter unavailable: …)`; nothing is
-  installed or changed.
+  installed or changed. Selecting the 3B model via `aiChat.adapter.model` is
+  possible but may time out on this hardware.
 - Model text is unverified. Treat it as a hint, not as evidence of live
   Kubernetes state. The context panel is always the bundled labelled sample.
 - The installed model call is local inference. No telemetry is added by this

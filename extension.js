@@ -5,7 +5,7 @@ const {
     createSampleSnapshot, offlineReply, developerExplain, hintsDocumentText,
     chatDocumentText, HINTS_LABEL, CHAT_EXPORT_LABEL, TOPICS, TOPIC_LABEL, REPLY_SCHEMA
 } = require('./chat-data');
-const { sendChat, continueChat, warmModel, MODEL } = require('./adapter');
+const { sendChat, continueChat, warmModel, DEFAULT_MODEL, normalizeModelName } = require('./adapter');
 const { renderChatHtml } = require('./chat');
 const {
     FEATURE_IDS,
@@ -464,7 +464,7 @@ function viewState(data, source, error, features) {
         label: data && data.label ? data.label : '',
         error: error || null,
         endpoint: 'not configured',
-        modelName: MODEL,
+        modelName: DEFAULT_MODEL,
         modelActive: false,
         features: normalizeFeatureFlags(features),
         updatedAt: new Date().toISOString()
@@ -477,10 +477,12 @@ function sampleState(error, features) {
 
 function adapterOptions() {
     const settings = vscode.workspace.getConfiguration('aiChat');
+    const model = normalizeModelName(settings.get('adapter.model', DEFAULT_MODEL));
     return {
         enabled: settings.get('adapter.enabled', false) === true,
         host: String(settings.get('adapter.host', '127.0.0.1')),
-        port: Number(settings.get('adapter.port', 11434))
+        port: Number(settings.get('adapter.port', 11434)),
+        model
     };
 }
 
@@ -549,6 +551,7 @@ async function loadSnapshot() {
     // optional local model adapter is enabled.
     cachedState = sampleState(null, featureFlags());
     const config = adapterOptions();
+    cachedState.modelName = config.model;
     if (config.enabled) {
         cachedState.endpoint = config.host + ':' + config.port + ' (local model, opt-in)';
         cachedState.modelActive = true;
@@ -606,7 +609,7 @@ async function setModelEnabled(enabled) {
         currentPanel.webview.postMessage({
             type: 'notice',
             answer: value
-                ? 'Installed loopback model enabled (' + MODEL + '). It is checked against /api/tags first, so no model is downloaded. Settings Guard will show WARN while opt-in is active.'
+                ? 'Installed loopback model enabled (' + config.model + '). It is checked against /api/tags first, so no model is downloaded. Settings Guard will show WARN while opt-in is active.'
                 : 'Installed loopback model disabled. Chat answers are offline and labelled again.',
             label: value ? 'LOCAL MODEL — loopback only' : 'OFFLINE SAMPLE — not a live model',
             hints: []

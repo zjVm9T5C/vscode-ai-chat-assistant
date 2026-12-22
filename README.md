@@ -140,15 +140,18 @@ Constraints hints to a request.
   default or on install. When active, the badge shows the installed model name
   and bounded chat prompts go to the **already-installed** Ollama model on
   loopback — the same endpoint used by `~/ai-notes/ask-ollama-pillars.py`.
-  Replies are labelled `LOCAL MODEL — <model name>`. The expected model is
-  `Qwen2.5-3B-Instruct` Q4 with a 3 GiB container cap; on this CPU-only host a
-  cold load can take about five minutes and warm generation is slow. A notice
-  is posted while the model is being asked and again when background warm-up
-  finishes. If the model cannot be reached, the answer is labelled
+  Replies are labelled `LOCAL MODEL — <model name>`. The default model is
+  `hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M` (0.49 GB), which cold-loaded
+  in ~66 s on this CPU-only host; the larger 3B model repeatedly timed out
+  during load. The model can be selected with `aiChat.adapter.model` and must
+  already exist in Ollama's `/api/tags`. A transient progress bar is shown
+  while the model is being asked and again when background warm-up runs. If
+  the model cannot be reached, the answer is labelled
   `LOCAL MODEL FALLBACK — offline answer (adapter unavailable: …)`, never as a
   successful model reply.
-- The setting can also be changed directly in VS Code settings; the button is
-  just a shortcut for the same explicit opt-in.
+- The settings (`aiChat.adapter.enabled`, `aiChat.adapter.model`) can also be
+  changed directly in VS Code settings; the button is just a shortcut for the
+  same explicit opt-in.
 
 ## Safety design
 
@@ -173,11 +176,9 @@ Constraints hints to a request.
   model is not already installed, it fails closed instead of letting Ollama
   fetch one.
 - **Loopback only.** `127.0.0.1`, `localhost` or `::1` only, plain `http:`,
-  unprivileged port, bounded timeout (900 s) and response size (256 KiB). The
-  900 s bound covers a cold 3B model load measured at about 321 s on this
-  CPU-only host; warm generation is about 4.8 s per token. Enabling the model
-  warms it in the background, and each request asks Ollama to keep it resident
-  for 30 minutes.
+  unprivileged port, bounded timeout (900 s) and response size (256 KiB).
+  Enabling the model warms it in the background, and each request asks Ollama
+  to keep it resident for 30 minutes.
 - **Labelled output.** Every answer and the hints sheet state whether they are
   offline sample text or local model output. Model output is never presented
   as verified host state.

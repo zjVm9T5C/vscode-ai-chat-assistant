@@ -16,10 +16,12 @@ const http = require('http');
 const { REPLY_SCHEMA, OFFLINE_LABEL } = require('./chat-data');
 
 const ALLOWED_HOSTS = new Set(['127.0.0.1', 'localhost', '::1']);
-const MODEL = 'hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M';
-// This host is CPU-only and heavily loaded. The 3B model measured ~321 s to
-// load and ~4.8 s/token when warm, so the timeout must cover a cold load plus
-// a short answer; otherwise every first request falls back to offline.
+const DEFAULT_MODEL = 'hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M';
+// This host is CPU-only and memory-constrained. The 0.5B model cold-loaded in
+// ~66 s and answered on this host; the 3B model repeatedly failed to finish
+// loading (llama-server not responding, 499/timeout). The timeout covers a
+// cold 0.5B load plus a short answer; 3B can be selected explicitly but may
+// not be viable on this hardware.
 const DEFAULT_TIMEOUT_MS = 900000;
 const DEFAULT_MAX_BYTES = 262144;
 const MAX_PROMPT_BYTES = 8000;
@@ -47,10 +49,22 @@ function validateReply(value) {
     return value;
 }
 
+function normalizeModelName(value) {
+    const name = String(value == null ? '' : value).trim();
+    if (!name) { return DEFAULT_MODEL; }
+    // Allow only installed local model identifiers (no URLs, no path traversal).
+    if (name.includes('://') || name.includes('..')
+        || !/^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,200}$/.test(name)) {
+        throw new Error('adapter model must be a simple installed model name');
+    }
+    return name;
+}
+
 function checkOptions(config) {
     const options = config || {};
     const host = options.host === undefined ? '127.0.0.1' : options.host;
     const port = options.port === undefined ? 11434 : Number(options.port);
+    const model = normalizeModelName(options.model);
     const timeoutMs = Number(options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs);
     const maxBytes = Number(options.maxBytes === undefined ? DEFAULT_MAX_BYTES : options.maxBytes);
     if (!isLoopback(host)) {
@@ -62,7 +76,7 @@ function checkOptions(config) {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || !Number.isFinite(maxBytes) || maxBytes <= 0) {
         throw new Error('invalid adapter timeout or size limit');
     }
-    return { host: host.trim().toLowerCase(), port, timeoutMs, maxBytes };
+    return { host: host.trim().toLowerCase(), port, model, timeoutMs, maxBytes };
 }
 
 function checkPath(path) {
@@ -182,21 +196,21 @@ function postJson(checked, path, payload) {
 async function ensureModelInstalled(checked) {
     const tags = await getJson(checked, '/api/tags');
     const models = Array.isArray(tags.models) ? tags.models : [];
-    const found = models.some((entry) => entry && (entry.name === MODEL || entry.model === MODEL));
+    const found = models.some((entry) => entry && (entry.name === checked.model || entry.model === checked.model));
     if (!found) {
-        throw new Error('local model is not installed; no download was attempted');
+        throw new Error('local model is not installed; no download was attempted: ' + checked.model);
     }
     return true;
 }
 
 // Load the already-installed model ahead of the first real question, so the
-// chat is not stuck behind a ~150 s cold load. Still fails closed if the model
-// is absent; it never asks Ollama to download anything.
+// chat is not stuck behind a cold load. Still fails closed if the model is
+// absent; it never asks Ollama to download anything.
 async function warmModel(options) {
     const checked = checkOptions(options);
     await ensureModelInstalled(checked);
     await postJson(checked, '/api/generate', {
-        model: MODEL,
+        model: checked.model,
         prompt: 'Reply with exactly: OK',
         stream: false,
         keep_alive: '30m',
@@ -229,7 +243,7 @@ async function sendChat(options, message, topic) {
     await ensureModelInstalled(checked);
 
     const result = await postJson(checked, '/api/generate', {
-        model: MODEL,
+        model: checked.model,
         prompt: buildPrompt(message, topic),
         stream: false,
         keep_alive: '30m',
@@ -244,7 +258,7 @@ async function sendChat(options, message, topic) {
     return validateReply({
         schema: REPLY_SCHEMA,
         source: 'local-ollama',
-        label: 'LOCAL MODEL — ' + MODEL,
+        label: 'LOCAL MODEL — ' + checked.model,
         offlineLabel: OFFLINE_LABEL,
         topic: String(topic || 'general'),
         answer: result.response.trim().slice(0, MAX_ANSWER_CHARS),
@@ -317,7 +331,7 @@ async function continueChat(options, context, topic, priorAnswer) {
 
     const tail = prior.slice(-120);
     const result = await postJson(checked, '/api/generate', {
-        model: MODEL,
+        model: checked.model,
         prompt: 'continue this paragraph please :\n' + tail,
         context: context.slice(-NUM_CTX),
         stream: false,
@@ -350,10 +364,12 @@ async function continueChat(options, context, topic, priorAnswer) {
 }
 
 module.exports = {
-    MODEL,
+    MODEL: DEFAULT_MODEL,
+    DEFAULT_MODEL,
     REPLY_SCHEMA,
     ALLOWED_HOSTS: Array.from(ALLOWED_HOSTS),
     DEFAULT_TIMEOUT_MS,
+    normalizeModelName,
     isLoopback,
     validateReply,
     ensureModelInstalled,

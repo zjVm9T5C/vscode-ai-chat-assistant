@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.10
+
+- Fixed local-model timeouts on this CPU-only, memory-constrained host by
+  switching the default adapter model to the installed 0.5B
+  `hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M` (0.49 GB). The 3B model
+  (2.1 GB) repeatedly failed to finish loading (`llama-server not responding`,
+  499/500), while the 0.5B model cold-loaded in ~66 s and answered `OK`.
+- Added `aiChat.adapter.model` so an installed model can be selected explicitly.
+  `/api/tags` is still checked before every request, so no model is downloaded
+  and no non-loopback host is contacted.
+
 ## 0.1.9
 
 - Fixed the chat panel getting stuck on `LOCAL MODEL — waiting`. The pending
