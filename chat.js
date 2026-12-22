@@ -28,6 +28,12 @@ button.secondary { color: var(--vscode-foreground, #e6edf7);
   background: var(--vscode-button-secondaryBackground, #2a3a6b); }
 button.topic { font-size:14px; padding:6px 10px; }
 button.topic.active { border:2px solid var(--vscode-foreground, #e6edf7); font-weight:700; }
+.model-picker { display:flex; align-items:center; gap:6px; font-size:14px;
+  color: var(--vscode-foreground, #e6edf7); }
+.model-picker select { font-family: var(--vscode-font-family, sans-serif); font-size:14px;
+  color: var(--vscode-foreground, #e6edf7);
+  background: var(--vscode-dropdown-background, #18213a);
+  border:1px solid var(--vscode-panel-border, #5a6685); border-radius:3px; padding:5px 7px; }
 #messages { border:1px solid var(--vscode-panel-border, #5a6685); border-radius:6px;
   min-height:200px; max-height:380px; overflow:auto; padding:10px; margin-bottom:10px;
   background: var(--vscode-editorWidget-background, #18213a); }
@@ -204,7 +210,8 @@ body.easy-read button#slideClose, body.easy-read button#lockChat,
 body.easy-read button#unlockHere, body.easy-read button#footerOpen,
 body.easy-read button#footerReload, body.easy-read .slide-overview button,
 body.easy-read .slide-overview button.current,
-body.easy-read button#easyRead[aria-pressed="true"] {
+body.easy-read button#easyRead[aria-pressed="true"],
+body.easy-read .model-picker, body.easy-read .model-picker select {
   color:#000000; background:#ffffff; border:2px solid #000000; font-size:16px; font-weight:700;
 }
 body.easy-read .slide-content { border-left:6px solid #000000; }
@@ -239,6 +246,7 @@ const SCRIPT = `
   var topic = 'kubernetes';
   var modelActive = !!initial.modelActive;
   var modelName = initial.modelName || '';
+  var modelOptions = Array.isArray(initial.modelOptions) ? initial.modelOptions : [];
   var tick = String.fromCharCode(96);
   var explainSources = [];
   var activeChatId = initialHistory && initialHistory.activeId ? initialHistory.activeId : '';
@@ -361,7 +369,7 @@ const SCRIPT = `
     explainSources.push(String(text == null ? '' : text));
     if (role === 'assistant' && isExplainable(text)) {
       html += '<button class="explain" data-explain="' + sourceIndex +
-        '" title="Explain this code or error with labelled offline developer notes">Explain</button>';
+        '" title="Explain this code or error in detail with the installed model when enabled, otherwise labelled offline notes">Explain</button>';
     }
     html += '<button class="quote" data-quote="' + sourceIndex +
       '" title="Insert this message into the composer as a Markdown quote">Quote</button>';
@@ -725,8 +733,21 @@ const SCRIPT = `
       ? 'Use offline answers'
       : 'Use installed model';
     document.getElementById('modelNote').textContent = modelActive
-      ? 'Installed model selected. ' + short + ' via loopback only; /api/tags is checked before each chat. This host is slow: a cold reply may take several minutes.'
-      : 'Offline answers selected. No model is contacted until you click Use installed model.';
+      ? 'Installed model selected. ' + short + ' via loopback only; /api/tags is checked before each chat. Explain sends your input to this model for a long answer; a cold reply may take several minutes.'
+      : 'Offline answers selected. Choose a model above, then click Use installed model to let Explain send your input to it for a long answer.';
+    var select = document.getElementById('modelSelect');
+    if (select) {
+      var options = modelOptions.length ? modelOptions : [{ id: modelName, label: short }];
+      select.innerHTML = options.map(function (item) {
+        return '<option value="' + esc(item.id) + '"' + (item.id === modelName ? ' selected' : '') + '>' + esc(item.label) + '</option>';
+      }).join('');
+    }
+    var explainButton = document.getElementById('explain');
+    if (explainButton) {
+      explainButton.title = modelActive
+        ? 'Send this input to the selected installed model for a long, detailed explanation'
+        : 'Explain pasted code or an error offline; enable the installed model for a long model explanation';
+    }
   }
   function renderTopics() {
     document.getElementById('topics').innerHTML = topics.map(function (item) {
@@ -763,6 +784,7 @@ const SCRIPT = `
       '. Updated ' + (state.updatedAt || 'unknown') + '.';
     modelActive = !!state.modelActive;
     if (typeof state.modelName === 'string') { modelName = state.modelName; }
+    if (Array.isArray(state.modelOptions)) { modelOptions = state.modelOptions; }
     renderModel();
   }
   document.getElementById('send').addEventListener('click', function () {
@@ -793,6 +815,9 @@ const SCRIPT = `
   });
   document.getElementById('modelToggle').addEventListener('click', function () {
     post('toggleModel', { enabled: !modelActive });
+  });
+  document.getElementById('modelSelect').addEventListener('change', function (event) {
+    post('setModel', { model: event.target.value });
   });
   document.getElementById('continue').addEventListener('click', function () {
     setContinue(false);
@@ -948,7 +973,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '<style nonce="' + nonce + '">' + STYLE + '</style>',
         '</head>',
         '<body class="' + escHtml(featureClasses(state.features)) + '">',
-        '<header><h1>AI Chat Assistant</h1><span class="badge" id="badge">' + escHtml(OFFLINE_LABEL) + '</span><button id="modelToggle" class="secondary">Use installed model</button><button id="easyRead" aria-pressed="false" title="Plain high-contrast text, larger and without coloured labels">Easy read</button></header>',
+        '<header><h1>AI Chat Assistant</h1><span class="badge" id="badge">' + escHtml(OFFLINE_LABEL) + '</span><label class="model-picker" for="modelSelect">Model <select id="modelSelect" title="Choose an installed loopback model; used only when the installed model is enabled"></select></label><button id="modelToggle" class="secondary">Use installed model</button><button id="easyRead" aria-pressed="false" title="Plain high-contrast text, larger and without coloured labels">Easy read</button></header>',
         '<aside id="slideDeck" aria-label="Slide deck">',
         '<div class="slide-deck-head"><h2>SLIDES</h2><button id="slideClose" class="secondary" title="Close the slide deck">Close</button></div>',
         '<div id="slideHint" class="slide-hint">Click a number to jump. Keys: ← / → move, Home / End jump, Esc closes.</div>',
@@ -987,7 +1012,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '<button id="send">Send</button>',
         '<button id="hints" class="secondary" title="Open a local guide for adding Goal/Environment/Preference/Constraints hints">Get Hints</button>',
         '<button id="autoConfig" class="secondary" title="Apply aiChat.autoConfig settings from VS Code JSON">Auto config</button>',
-        '<button id="explain" class="secondary" title="Explain pasted code or an error offline">Explain</button>',
+        '<button id="explain" class="secondary" title="Send the pasted code or error to the installed model for a long explanation when enabled; offline notes otherwise">Explain</button>',
         '<button id="makeSlide" class="secondary" title="Slide this chat out from the left">Make slide</button>',
         '<button id="lockChat" class="secondary" aria-pressed="false" title="Lock this conversation (read only)">Lock chat</button>',
         '<button id="clear" class="secondary">Clear</button>',

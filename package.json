@@ -2,7 +2,7 @@
   "name": "ai-chat-assistant",
   "displayName": "AI Chat Assistant (Local / Offline)",
   "description": "Local chat with clearly-labelled offline answers about Kubernetes state and programming languages, plus a Get Hints guide for adding Goal/Environment/Preference/Constraints context. JSON-driven feature auto-config; optional loopback-only adapter; no tokens.",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -98,7 +98,22 @@
         "aiChat.adapter.model": {
           "type": "string",
           "default": "hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M",
-          "description": "Installed local Ollama model name to use. Must already exist in /api/tags; the extension never downloads a model. The 0.5B model is the default on this CPU-only host because the 3B model repeatedly timed out during load."
+          "enum": [
+            "hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M",
+            "hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M"
+          ],
+          "enumDescriptions": [
+            "0.5B — fast default on this CPU-only host",
+            "3B — longer, more detailed answers; slower cold load and higher memory use"
+          ],
+          "description": "Installed local Ollama model selected in the chat header picker. Must already exist in /api/tags; the extension never downloads a model."
+        },
+        "aiChat.adapter.explainTokens": {
+          "type": "number",
+          "default": 160,
+          "minimum": 32,
+          "maximum": 384,
+          "description": "Maximum generated tokens for a detailed Explain answer from the installed loopback model. Lower this if the 3B model is too slow on this host."
         },
         "aiChat.autoConfig.enabled": {
           "type": "boolean",

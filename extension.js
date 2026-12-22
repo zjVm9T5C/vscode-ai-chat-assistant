@@ -5,7 +5,10 @@ const {
     createSampleSnapshot, offlineReply, developerExplain, hintsDocumentText,
     chatDocumentText, HINTS_LABEL, CHAT_EXPORT_LABEL, TOPICS, TOPIC_LABEL, REPLY_SCHEMA
 } = require('./chat-data');
-const { sendChat, continueChat, warmModel, DEFAULT_MODEL, normalizeModelName } = require('./adapter');
+const {
+    sendChat, sendExplain, continueChat, warmModel, DEFAULT_MODEL,
+    DEFAULT_EXPLAIN_PREDICT, MAX_EXPLAIN_PREDICT, normalizeModelName
+} = require('./adapter');
 const { renderChatHtml } = require('./chat');
 const {
     FEATURE_IDS,
@@ -20,6 +23,19 @@ const PANEL_TYPE = 'aiChatAssistant';
 // forever. Retire Continue after this many steps in one chain; a new question
 // resets the counter.
 const MAX_CONTINUES = 5;
+// Installed loopback models offered in the chat header picker. Both are already
+// present on this host in Ollama's /api/tags; picking one only writes the
+// aiChat.adapter.model setting and never enables the adapter or downloads.
+const MODEL_OPTIONS = Object.freeze([
+    Object.freeze({
+        id: 'hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M',
+        label: 'Qwen2.5 0.5B — fast (default)'
+    }),
+    Object.freeze({
+        id: 'hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M',
+        label: 'Qwen2.5 3B — detailed, slower'
+    })
+]);
 
 // Chat history lives only in VS Code's ExtensionContext.globalState. There is
 // no file, network, command, token or credential access anywhere in this path.
@@ -465,6 +481,7 @@ function viewState(data, source, error, features) {
         error: error || null,
         endpoint: 'not configured',
         modelName: DEFAULT_MODEL,
+        modelOptions: MODEL_OPTIONS,
         modelActive: false,
         features: normalizeFeatureFlags(features),
         updatedAt: new Date().toISOString()
@@ -478,12 +495,28 @@ function sampleState(error, features) {
 function adapterOptions() {
     const settings = vscode.workspace.getConfiguration('aiChat');
     const model = normalizeModelName(settings.get('adapter.model', DEFAULT_MODEL));
+    const rawExplain = Number(settings.get('adapter.explainTokens', DEFAULT_EXPLAIN_PREDICT));
+    const explainPredict = Number.isInteger(rawExplain)
+        ? Math.min(MAX_EXPLAIN_PREDICT, Math.max(32, rawExplain))
+        : DEFAULT_EXPLAIN_PREDICT;
     return {
         enabled: settings.get('adapter.enabled', false) === true,
         host: String(settings.get('adapter.host', '127.0.0.1')),
         port: Number(settings.get('adapter.port', 11434)),
-        model
+        model,
+        explainPredict
     };
+}
+
+function modelOptions(selected) {
+    const options = MODEL_OPTIONS.map((item) => ({
+        id: item.id,
+        label: item.label
+    }));
+    if (selected && !options.some((item) => item.id === selected)) {
+        options.push({ id: selected, label: selected + ' (custom)' });
+    }
+    return options;
 }
 
 function featureFlags() {
@@ -552,6 +585,7 @@ async function loadSnapshot() {
     cachedState = sampleState(null, featureFlags());
     const config = adapterOptions();
     cachedState.modelName = config.model;
+    cachedState.modelOptions = modelOptions(config.model);
     if (config.enabled) {
         cachedState.endpoint = config.host + ':' + config.port + ' (local model, opt-in)';
         cachedState.modelActive = true;
@@ -584,7 +618,7 @@ async function setModelEnabled(enabled) {
     if (value) {
         const panel = currentPanel;
         const config = adapterOptions();
-        warmModel({ host: config.host, port: config.port }).then(() => {
+        warmModel({ host: config.host, port: config.port, model: config.model }).then(() => {
             if (panel) {
                 panel.webview.postMessage({
                     type: 'notice',
@@ -618,6 +652,25 @@ async function setModelEnabled(enabled) {
     return value;
 }
 
+// Model picker in the chat header. Writes only aiChat.adapter.model; it never
+// enables the adapter, downloads a model, or contacts a non-loopback host.
+async function setAdapterModel(model) {
+    const name = normalizeModelName(model);
+    const settings = vscode.workspace.getConfiguration('aiChat');
+    const target = vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : undefined;
+    await settings.update('adapter.model', name, target);
+    await loadSnapshot();
+    if (currentPanel) {
+        currentPanel.webview.postMessage({
+            type: 'notice',
+            answer: 'Selected installed model: ' + name + '. It is used only when the installed loopback model is enabled; /api/tags is checked before each request and no model is downloaded.',
+            label: 'LOCAL MODEL — selection saved',
+            hints: []
+        });
+    }
+    return name;
+}
+
 async function answerMessage(message, topic) {
     if (activeIsLocked()) { postLockedNotice(); return null; }
     const config = adapterOptions();
@@ -647,7 +700,11 @@ async function answerMessage(message, topic) {
                 });
             }
             try {
-                reply = await sendChat({ host: config.host, port: config.port }, message, topic);
+                reply = await sendChat({
+                    host: config.host,
+                    port: config.port,
+                    model: config.model
+                }, message, topic);
             } catch (error) {
                 const fallback = offlineReply(message, topic);
                 fallback.label = 'LOCAL MODEL FALLBACK — offline answer (adapter unavailable: ' + error.message + ')';
@@ -774,7 +831,7 @@ async function continueAnswer() {
         }
         try {
             reply = await continueChat(
-                { host: config.host, port: config.port },
+                { host: config.host, port: config.port, model: config.model },
                 continuation.context,
                 continuation.topic,
                 continuation.answer
@@ -898,15 +955,48 @@ async function topicMessage(topic) {
     return reply;
 }
 
-// Explicit Explain button: deterministic developer-style explanation of pasted
-// code or an error. Always offline and labelled; it never uses the model or any
-// token/credential, even when the optional model toggle is active.
+// Explicit Explain button. When the installed loopback model is enabled, the
+// pasted code/command/error becomes the model input for a long, detailed answer;
+// otherwise it falls back to deterministic offline developer notes. Every
+// outcome is clearly labelled; no token or credential is ever read.
 async function explainMessage(text) {
     if (activeIsLocked()) { postLockedNotice(); return null; }
-    const reply = developerExplain(text);
-    if (!reply) { return null; }
+    const input = String(text == null ? '' : text).trim();
+    if (!input) { return null; }
     cancelContinue();
-    const quoted = quotePrefix(text);
+    const config = adapterOptions();
+    let reply;
+    if (config.enabled) {
+        await appendMessage('user', 'Explain in detail:\n' + input.slice(0, 2000), '', []);
+        if (currentPanel) {
+            currentPanel.webview.postMessage({
+                type: 'progress',
+                active: true,
+                answer: 'Asking the installed loopback model (' + config.model + ') for a long, detailed explanation. On this host this can take several minutes; the answer will be labelled LOCAL MODEL.',
+                label: 'LOCAL MODEL — detailed explanation'
+            });
+        }
+        try {
+            reply = await sendExplain({
+                host: config.host,
+                port: config.port,
+                model: config.model,
+                explainPredict: config.explainPredict
+            }, input);
+        } catch (error) {
+            const fallback = developerExplain(input);
+            fallback.label = 'LOCAL MODEL FALLBACK — offline explanation (adapter unavailable: ' + error.message + ')';
+            reply = fallback;
+        } finally {
+            if (currentPanel) {
+                currentPanel.webview.postMessage({ type: 'progress', active: false });
+            }
+        }
+    } else {
+        reply = developerExplain(input);
+    }
+    if (!reply) { return null; }
+    const quoted = quotePrefix(input);
     if (quoted) {
         reply.answer = quoted + String(reply.answer || '');
     }
@@ -973,6 +1063,8 @@ function openPanel(context) {
             await autoConfigure();
         } else if (message.type === 'toggleModel') {
             await setModelEnabled(message.enabled);
+        } else if (message.type === 'setModel') {
+            await setAdapterModel(message.model);
         } else if (message.type === 'continue') {
             await continueAnswer();
         } else if (message.type === 'cancelContinue') {
@@ -1059,6 +1151,8 @@ module.exports = {
     continueAnswer,
     cancelContinue,
     setModelEnabled,
+    setAdapterModel,
+    MODEL_OPTIONS,
     getHints,
     autoConfigure,
     featureFlags,

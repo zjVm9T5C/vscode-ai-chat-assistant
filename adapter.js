@@ -28,6 +28,12 @@ const MAX_PROMPT_BYTES = 8000;
 const MAX_ANSWER_CHARS = 4000;
 const NUM_PREDICT = 48;
 const NUM_CTX = 512;
+// Detailed Explain answers need a larger generation budget than normal chat.
+// Bounded so a slow CPU-only host still finishes within DEFAULT_TIMEOUT_MS.
+const DEFAULT_EXPLAIN_PREDICT = 160;
+const MAX_EXPLAIN_PREDICT = 384;
+const EXPLAIN_NUM_CTX = 1024;
+const EXPLAIN_INPUT_MAX = 4000;
 
 function isLoopback(host) {
     return typeof host === 'string' && ALLOWED_HOSTS.has(host.trim().toLowerCase());
@@ -67,6 +73,8 @@ function checkOptions(config) {
     const model = normalizeModelName(options.model);
     const timeoutMs = Number(options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs);
     const maxBytes = Number(options.maxBytes === undefined ? DEFAULT_MAX_BYTES : options.maxBytes);
+    const explainPredict = Number(options.explainPredict === undefined
+        ? DEFAULT_EXPLAIN_PREDICT : options.explainPredict);
     if (!isLoopback(host)) {
         throw new Error('adapter host must be 127.0.0.1, localhost or ::1');
     }
@@ -76,7 +84,10 @@ function checkOptions(config) {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || !Number.isFinite(maxBytes) || maxBytes <= 0) {
         throw new Error('invalid adapter timeout or size limit');
     }
-    return { host: host.trim().toLowerCase(), port, model, timeoutMs, maxBytes };
+    if (!Number.isInteger(explainPredict) || explainPredict < 32 || explainPredict > MAX_EXPLAIN_PREDICT) {
+        throw new Error('explain token limit must be an integer from 32 to ' + MAX_EXPLAIN_PREDICT);
+    }
+    return { host: host.trim().toLowerCase(), port, model, timeoutMs, maxBytes, explainPredict };
 }
 
 function checkPath(path) {
@@ -268,6 +279,70 @@ async function sendChat(options, message, topic) {
     });
 }
 
+// Detailed explanation prompt used by the Explain button when the installed
+// loopback model is enabled. The user's pasted code/command/error is the model
+// input; no file, credential, or non-loopback resource is read.
+function buildExplainPrompt(text) {
+    return [
+        'You are a careful, thorough tutor for a hardened Linux host.',
+        'Give a long, detailed, step-by-step explanation of the input below.',
+        'Cover: what each part does, why it matters, concrete examples, likely',
+        'pitfalls, and safe read-only checks. Do not invent credentials, do not',
+        'suggest disabling security controls, and do not claim to run commands.',
+        'Answer in clear sections and be explicit rather than brief.',
+        'INPUT TO EXPLAIN:',
+        String(text || '').slice(0, EXPLAIN_INPUT_MAX),
+        'DETAILED EXPLANATION:'
+    ].join('\n');
+}
+
+// Sends the Explain button's input to the selected installed loopback model and
+// returns a longer labelled answer. Always uses /api/tags pre-flight and the
+// same loopback-only bounds as sendChat; never downloads a model.
+async function sendExplain(options, text) {
+    const checked = checkOptions(options);
+    const input = String(text || '').trim();
+    if (!input) {
+        throw new Error('nothing to explain');
+    }
+    await ensureModelInstalled(checked);
+    const prompt = buildExplainPrompt(input);
+    if (Buffer.byteLength(prompt, 'utf8') > MAX_PROMPT_BYTES) {
+        throw new Error('explain input exceeded size limit');
+    }
+
+    const result = await postJson(checked, '/api/generate', {
+        model: checked.model,
+        prompt,
+        stream: false,
+        keep_alive: '30m',
+        options: {
+            temperature: 0,
+            num_predict: checked.explainPredict,
+            num_ctx: EXPLAIN_NUM_CTX
+        }
+    });
+
+    if (typeof result.response !== 'string' || result.response.trim().length === 0) {
+        throw new Error('local model returned an empty explanation');
+    }
+    const truncated = result.done_reason === 'length'
+        || (Number.isFinite(result.eval_count) && result.eval_count >= checked.explainPredict);
+    return validateReply({
+        schema: REPLY_SCHEMA,
+        source: 'local-ollama',
+        label: 'LOCAL MODEL — detailed explanation (' + checked.model + ')',
+        offlineLabel: OFFLINE_LABEL,
+        topic: 'explain',
+        answer: result.response.trim().slice(0, MAX_ANSWER_CHARS),
+        hints: [' LOCAL MODEL OUTPUT — verify against host evidence before acting.'],
+        truncated,
+        explain: true,
+        explainInputChars: input.length,
+        modelInput: prompt
+    });
+}
+
 // Repetition checks for continued answers. The small deterministic model can
 // fall into a numbered-list loop where only the number changes ("3. Use a CDN",
 // "4. Use a CDN"). Comparing whole answers or just their starts misses that, so
@@ -369,12 +444,16 @@ module.exports = {
     REPLY_SCHEMA,
     ALLOWED_HOSTS: Array.from(ALLOWED_HOSTS),
     DEFAULT_TIMEOUT_MS,
+    DEFAULT_EXPLAIN_PREDICT,
+    MAX_EXPLAIN_PREDICT,
+    EXPLAIN_NUM_CTX,
     normalizeModelName,
     isLoopback,
     validateReply,
     ensureModelInstalled,
     warmModel,
     sendChat,
+    sendExplain,
     continueChat,
     continuationState,
     detectRepetition

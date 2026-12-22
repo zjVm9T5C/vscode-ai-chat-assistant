@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.11
+
+- Added a **Model** picker in the chat header with both installed loopback
+  models: `Qwen2.5 0.5B — fast (default)` and
+  `Qwen2.5 3B — detailed, slower`. Selecting a model writes
+  `aiChat.adapter.model` only; it never enables the adapter or downloads.
+  Fixed `extension.js` to pass the selected model to warm-up, chat and
+  continuation requests.
+- Updated the **Explain** button: when the installed model is enabled, the
+  pasted code/command/error is sent as model input for a long, detailed answer
+  (`num_predict` default 160, configurable via `aiChat.adapter.explainTokens`,
+  `num_ctx: 1024`) labelled
+  `LOCAL MODEL — detailed explanation (<model>)`. When disabled or on error,
+  Explain falls back to labelled offline developer notes.
+- A direct `curl` retry of the 3B model succeeded in 607 s with minimal
+  parameters under heavy host load, so 3B is now an explicit UI option while
+  0.5B remains the fast default.
+
 ## 0.1.10
 
 - Fixed local-model timeouts on this CPU-only, memory-constrained host by

@@ -12,10 +12,11 @@ It uses the same loopback endpoint and model as
 - Allowed hosts: `127.0.0.1`, `localhost`, `::1`. Any other host is rejected.
 - Allowed port: unprivileged integer `1024`–`65535` (default `11434`).
 - Model: `aiChat.adapter.model`, default
-  `hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M` (0.49 GB). The previously
-  used 3B model (2.1 GB) repeatedly failed to finish loading on this
-  memory-constrained CPU-only host (`llama-server not responding`, 499/500).
-  The 0.5B model cold-loaded in ~66 s and answered `OK`. Any configured model
+  `hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M` (0.49 GB). The chat header
+  **Model** picker also offers the installed
+  `hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M` (2.1 GB), which succeeded in
+  607 s with `num_ctx:64, num_predict:2` under heavy host load; it is slower
+  and uses much more memory, so 0.5B stays the default. Any configured model
   must still be listed by `/api/tags`; no download is ever attempted.
 - Pre-flight: `GET /api/tags` must list the selected model. If it does not,
   the request fails closed with `local model is not installed; no download was
@@ -24,6 +25,11 @@ It uses the same loopback endpoint and model as
   `num_predict: 48`, `num_ctx: 512`, `keep_alive: '30m'`, and a prompt shorter
   than 8 KiB. The keep-alive keeps the already-installed model resident so
   follow-up replies avoid a cold load.
+- Detailed Explain: `sendExplain()` sends the Explain button's input (up to
+  4000 characters) with a detailed step-by-step tutor prompt, `num_ctx: 1024`
+  and `num_predict: aiChat.adapter.explainTokens` (default 160, max 384). The
+  reply is labelled `LOCAL MODEL — detailed explanation (<model>)`; on failure
+  the extension falls back to labelled offline developer notes.
 - Timeout: 900000 ms. Maximum response body: 256 KiB. Answer truncated to
   4000 characters.
 - No authorization header is sent. No file, environment variable, credential,
@@ -259,8 +265,10 @@ adapter still requires one of the two explicit opt-ins above.
   20-minute watchdog) rather than a chat bubble while it waits. If the request
   fails, the extension falls back to an answer labelled
   `LOCAL MODEL FALLBACK — offline answer (adapter unavailable: …)`; nothing is
-  installed or changed. Selecting the 3B model via `aiChat.adapter.model` is
-  possible but may time out on this hardware.
+  installed or changed. Selecting the 3B model via the header picker
+  (`aiChat.adapter.model`) is possible; it succeeded in 607 s cold on this
+  host with minimal parameters, but long detailed answers can take many
+  minutes under load.
 - Model text is unverified. Treat it as a hint, not as evidence of live
   Kubernetes state. The context panel is always the bundled labelled sample.
 - The installed model call is local inference. No telemetry is added by this

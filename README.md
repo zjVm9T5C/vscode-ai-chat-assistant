@@ -140,18 +140,27 @@ Constraints hints to a request.
   default or on install. When active, the badge shows the installed model name
   and bounded chat prompts go to the **already-installed** Ollama model on
   loopback — the same endpoint used by `~/ai-notes/ask-ollama-pillars.py`.
-  Replies are labelled `LOCAL MODEL — <model name>`. The default model is
-  `hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M` (0.49 GB), which cold-loaded
-  in ~66 s on this CPU-only host; the larger 3B model repeatedly timed out
-  during load. The model can be selected with `aiChat.adapter.model` and must
-  already exist in Ollama's `/api/tags`. A transient progress bar is shown
-  while the model is being asked and again when background warm-up runs. If
-  the model cannot be reached, the answer is labelled
+  Replies are labelled `LOCAL MODEL — <model name>`. The **Model** picker in
+  the header lists both installed loopback models:
+  `Qwen2.5 0.5B — fast (default)` (`hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M`,
+  0.49 GB, ~66 s standalone cold load) and
+  `Qwen2.5 3B — detailed, slower`
+  (`hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M`, 2.1 GB, ~607 s cold load with
+  minimal parameters on this host). Both must already exist in Ollama's
+  `/api/tags`; no model is downloaded. A transient progress bar is shown while
+  the model is being asked and again when background warm-up runs. If the
+  model cannot be reached, the answer is labelled
   `LOCAL MODEL FALLBACK — offline answer (adapter unavailable: …)`, never as a
   successful model reply.
-- The settings (`aiChat.adapter.enabled`, `aiChat.adapter.model`) can also be
-  changed directly in VS Code settings; the button is just a shortcut for the
-  same explicit opt-in.
+- The **Explain** button sends the pasted code, command or error to the
+  selected installed model when the model is enabled, asking for a long,
+  step-by-step explanation labelled
+  `LOCAL MODEL — detailed explanation (<model>)`. Its length is bounded by
+  `aiChat.adapter.explainTokens` (default 160, max 384). With the model off,
+  or if it fails, Explain stays on deterministic labelled offline notes.
+- The settings (`aiChat.adapter.enabled`, `aiChat.adapter.model`,
+  `aiChat.adapter.explainTokens`) can also be changed directly in VS Code
+  settings; the header controls are shortcuts for the same explicit opt-in.
 
 ## Safety design
 
