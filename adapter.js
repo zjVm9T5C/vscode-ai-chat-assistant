@@ -31,6 +31,14 @@ const NUM_CTX = 512;
 // Detailed Explain answers need a larger generation budget than normal chat.
 // Bounded so a slow CPU-only host still finishes within DEFAULT_TIMEOUT_MS.
 const DEFAULT_EXPLAIN_PREDICT = 160;
+// This host is CPU-only and heavily contended: a 48-token 3B explanation
+// measured 727 s, while 160 tokens would exceed the 900 s request bound.
+// The 0.5B model is much faster and can produce a longer single answer.
+const EXPLAIN_PREDICT_BY_MODEL = Object.freeze({
+    'hf.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF:Q4_K_M': 160,
+    'hf.co/Qwen/Qwen2.5-3B-Instruct-GGUF:Q4_K_M': 48
+});
+const FALLBACK_EXPLAIN_PREDICT = 96;
 const MAX_EXPLAIN_PREDICT = 384;
 const EXPLAIN_NUM_CTX = 1024;
 const EXPLAIN_INPUT_MAX = 4000;
@@ -74,7 +82,8 @@ function checkOptions(config) {
     const timeoutMs = Number(options.timeoutMs === undefined ? DEFAULT_TIMEOUT_MS : options.timeoutMs);
     const maxBytes = Number(options.maxBytes === undefined ? DEFAULT_MAX_BYTES : options.maxBytes);
     const explainPredict = Number(options.explainPredict === undefined
-        ? DEFAULT_EXPLAIN_PREDICT : options.explainPredict);
+        ? (EXPLAIN_PREDICT_BY_MODEL[model] || FALLBACK_EXPLAIN_PREDICT)
+        : options.explainPredict);
     if (!isLoopback(host)) {
         throw new Error('adapter host must be 127.0.0.1, localhost or ::1');
     }
@@ -337,6 +346,8 @@ async function sendExplain(options, text) {
         answer: result.response.trim().slice(0, MAX_ANSWER_CHARS),
         hints: [' LOCAL MODEL OUTPUT — verify against host evidence before acting.'],
         truncated,
+        context: truncated && Array.isArray(result.context)
+            ? result.context.slice(-EXPLAIN_NUM_CTX) : [],
         explain: true,
         explainInputChars: input.length,
         modelInput: prompt
@@ -445,6 +456,7 @@ module.exports = {
     ALLOWED_HOSTS: Array.from(ALLOWED_HOSTS),
     DEFAULT_TIMEOUT_MS,
     DEFAULT_EXPLAIN_PREDICT,
+    EXPLAIN_PREDICT_BY_MODEL,
     MAX_EXPLAIN_PREDICT,
     EXPLAIN_NUM_CTX,
     normalizeModelName,

@@ -155,9 +155,11 @@ Constraints hints to a request.
 - The **Explain** button sends the pasted code, command or error to the
   selected installed model when the model is enabled, asking for a long,
   step-by-step explanation labelled
-  `LOCAL MODEL — detailed explanation (<model>)`. Its length is bounded by
-  `aiChat.adapter.explainTokens` (default 160, max 384). With the model off,
-  or if it fails, Explain stays on deterministic labelled offline notes.
+  `LOCAL MODEL — detailed explanation (<model>)`. Its length is automatic per
+  model (160 tokens for fast 0.5B, 48 tokens for slower 3B; override with
+  `aiChat.adapter.explainTokens`, 32–384, or `0` for automatic). A truncated
+  explanation can be extended with **Continue this paragraph**. With the model
+  off, or if it fails, Explain stays on deterministic labelled offline notes.
 - The settings (`aiChat.adapter.enabled`, `aiChat.adapter.model`,
   `aiChat.adapter.explainTokens`) can also be changed directly in VS Code
   settings; the header controls are shortcuts for the same explicit opt-in.

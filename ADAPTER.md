@@ -27,9 +27,13 @@ It uses the same loopback endpoint and model as
   follow-up replies avoid a cold load.
 - Detailed Explain: `sendExplain()` sends the Explain button's input (up to
   4000 characters) with a detailed step-by-step tutor prompt, `num_ctx: 1024`
-  and `num_predict: aiChat.adapter.explainTokens` (default 160, max 384). The
-  reply is labelled `LOCAL MODEL — detailed explanation (<model>)`; on failure
-  the extension falls back to labelled offline developer notes.
+  and a per-model `num_predict`: 160 for 0.5B, 48 for 3B, 96 fallback;
+  `aiChat.adapter.explainTokens` (default `0` = automatic) overrides it within
+  32–384. A live 3B Explain of 48 tokens took 727 s on this host under load,
+  so the 3B budget stays small to fit the 900 s bound; truncated replies enable
+  **Continue this paragraph** to extend the explanation. The reply is labelled
+  `LOCAL MODEL — detailed explanation (<model>)`; on failure the extension
+  falls back to labelled offline developer notes.
 - Timeout: 900000 ms. Maximum response body: 256 KiB. Answer truncated to
   4000 characters.
 - No authorization header is sent. No file, environment variable, credential,

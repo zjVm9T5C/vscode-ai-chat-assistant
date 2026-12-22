@@ -7,7 +7,7 @@ const {
 } = require('./chat-data');
 const {
     sendChat, sendExplain, continueChat, warmModel, DEFAULT_MODEL,
-    DEFAULT_EXPLAIN_PREDICT, MAX_EXPLAIN_PREDICT, normalizeModelName
+    MAX_EXPLAIN_PREDICT, normalizeModelName
 } = require('./adapter');
 const { renderChatHtml } = require('./chat');
 const {
@@ -495,10 +495,11 @@ function sampleState(error, features) {
 function adapterOptions() {
     const settings = vscode.workspace.getConfiguration('aiChat');
     const model = normalizeModelName(settings.get('adapter.model', DEFAULT_MODEL));
-    const rawExplain = Number(settings.get('adapter.explainTokens', DEFAULT_EXPLAIN_PREDICT));
-    const explainPredict = Number.isInteger(rawExplain)
+    const rawExplain = Number(settings.get('adapter.explainTokens', 0));
+    // 0 means automatic per-model budget (160 for 0.5B, 48 for 3B).
+    const explainPredict = Number.isInteger(rawExplain) && rawExplain > 0
         ? Math.min(MAX_EXPLAIN_PREDICT, Math.max(32, rawExplain))
-        : DEFAULT_EXPLAIN_PREDICT;
+        : undefined;
     return {
         enabled: settings.get('adapter.enabled', false) === true,
         host: String(settings.get('adapter.host', '127.0.0.1')),
@@ -999,6 +1000,25 @@ async function explainMessage(text) {
     const quoted = quotePrefix(input);
     if (quoted) {
         reply.answer = quoted + String(reply.answer || '');
+    }
+    // A truncated detailed explanation can be extended step by step with the
+    // same Continue this paragraph button used for chat answers.
+    if (reply.source === 'local-ollama' && reply.truncated
+        && Array.isArray(reply.context) && reply.context.length > 0) {
+        const state = ensureHistory();
+        continueCount = 0;
+        continuation = {
+            context: reply.context.slice(),
+            topic: 'explain',
+            chatId: state.activeId,
+            answer: reply.answer
+        };
+        reply.continueAvailable = true;
+    } else {
+        continuation = null;
+        continueCount = 0;
+        postClearContinue();
+        reply.continueAvailable = false;
     }
     await appendMessage('assistant', reply.answer, reply.label, reply.hints);
     if (currentPanel) {

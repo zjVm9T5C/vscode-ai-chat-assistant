@@ -2,7 +2,7 @@
   "name": "ai-chat-assistant",
   "displayName": "AI Chat Assistant (Local / Offline)",
   "description": "Local chat with clearly-labelled offline answers about Kubernetes state and programming languages, plus a Get Hints guide for adding Goal/Environment/Preference/Constraints context. JSON-driven feature auto-config; optional loopback-only adapter; no tokens.",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -110,10 +110,10 @@
         },
         "aiChat.adapter.explainTokens": {
           "type": "number",
-          "default": 160,
-          "minimum": 32,
+          "default": 0,
+          "minimum": 0,
           "maximum": 384,
-          "description": "Maximum generated tokens for a detailed Explain answer from the installed loopback model. Lower this if the 3B model is too slow on this host."
+          "description": "Override for generated tokens in a detailed Explain answer. 0 = automatic per model (160 for 0.5B, 48 for 3B on this CPU-only host); set 32-384 for a custom length. Truncated explanations can be extended with Continue this paragraph."
         },
         "aiChat.autoConfig.enabled": {
           "type": "boolean",

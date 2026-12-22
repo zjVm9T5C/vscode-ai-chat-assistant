@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.12
+
+- Made the detailed Explain token budget automatic per model after a live 3B
+  `sendExplain` test took 727 s for 48 tokens on this CPU-only host:
+  160 tokens for 0.5B, 48 for 3B (fallback 96 for any other installed model).
+  `aiChat.adapter.explainTokens` now defaults to `0` (automatic) and can be
+  set to 32–384 to override.
+- Truncated detailed explanations now enable **Continue this paragraph**, so a
+  long 3B explanation can be extended step by step without timing out.
+
 ## 0.1.11
 
 - Added a **Model** picker in the chat header with both installed loopback
