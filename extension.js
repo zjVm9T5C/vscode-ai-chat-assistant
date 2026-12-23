@@ -789,8 +789,9 @@ function postClearContinue() {
     }
 }
 
-// Explicit user action from the Continue button. Replays Ollama's context with
-// no new prompt so the truncated answer carries on with the same installed model.
+// Explicit user action from the Continue button. Replays Ollama's context so
+// the same installed model continues, then posts a NEW assistant message that
+// quotes the previous AI reply and contains the continuation/new response.
 async function continueAnswer() {
     if (activeIsLocked()) { postLockedNotice(); return null; }
     if (!continuation) {
@@ -821,13 +822,14 @@ async function continueAnswer() {
         }
         return null;
     }
+    const previousAnswer = String(continuation.answer || '').trim();
     let reply;
     try {
         if (currentPanel) {
             currentPanel.webview.postMessage({
                 type: 'progress',
                 active: true,
-                answer: 'Continuing the installed loopback model answer in the same message. This host can take several minutes per step.',
+                answer: 'Continuing from the previous AI reply (quoted) with the installed loopback model. This host can take several minutes per step.',
                 label: 'LOCAL MODEL — continuing'
             });
         }
@@ -848,8 +850,6 @@ async function continueAnswer() {
         }
     }
     if (reply.repeated) {
-        // The model regenerated the same answer. Adding it would duplicate the
-        // paragraph, so add nothing and retire Continue for this reply.
         continuation = null;
         continueCount = 0;
         postClearContinue();
@@ -864,6 +864,9 @@ async function continueAnswer() {
         return null;
     }
     const chatId = continuation.chatId;
+    const quotedOld = quotePrefix(previousAnswer);
+    const newAnswer = (quotedOld ? quotedOld + '\n' : '') + String(reply.answer || '').trim();
+    reply.answer = newAnswer;
     const combined = String(continuation.answer || '') + ' ' + String(reply.answer || '');
     if (reply.source === 'local-ollama' && reply.truncated
         && Array.isArray(reply.context) && reply.context.length > 0) {
@@ -880,7 +883,7 @@ async function continueAnswer() {
         continueCount = 0;
         reply.continueAvailable = false;
     }
-    await appendContinuation(reply.answer, reply.label, reply.hints);
+    await appendMessage('assistant', reply.answer, reply.label, reply.hints || []);
     if (currentPanel) {
         currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
     }

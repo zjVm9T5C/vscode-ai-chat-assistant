@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.15
+
+- Updated **Continue this paragraph**: when a model reply is truncated, Continue
+  now quotes the previous AI reply and posts a new assistant response (instead of
+  silently appending), so the continued answer is clearly tied to the prior reply.
+
+## 0.1.14
+
+- Made code continuation lighter (smaller prompt, `num_ctx` 512) to reduce local
+  model timeout risk on this CPU-only host.
+
 ## 0.1.13
 
 - Added **Continue code** button/command. Type a comment in any programming
