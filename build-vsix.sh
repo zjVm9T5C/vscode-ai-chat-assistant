@@ -12,7 +12,7 @@ PUBLISHER="${PUBLISHER:-local}"
 VSIX_NAME="${VSIX_NAME:-${PUBLISHER}.ai-chat-assistant-${VERSION}.vsix}"
 OUT="$SRC_DIR/$VSIX_NAME"
 
-for required in extension.js adapter.js auto-config.js chat-data.js chat.js code-detect.js package.json README.md ADAPTER.md LICENSE CHANGELOG.md; do
+for required in extension.js adapter.js auto-config.js chat-data.js chat.js code-detect.js secret-guard.js package.json README.md ADAPTER.md LICENSE CHANGELOG.md; do
     [ -f "$SRC_DIR/$required" ] || { echo "missing required file: $required" >&2; exit 1; }
 done
 
@@ -24,6 +24,7 @@ cp "$SRC_DIR/extension.js" \
    "$SRC_DIR/chat-data.js" \
    "$SRC_DIR/chat.js" \
    "$SRC_DIR/code-detect.js" \
+   "$SRC_DIR/secret-guard.js" \
    "$SRC_DIR/package.json" \
    "$SRC_DIR/README.md" \
    "$SRC_DIR/ADAPTER.md" \

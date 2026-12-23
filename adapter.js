@@ -268,7 +268,10 @@ function postJson(checked, path, payload, token) {
         if (token) {
             offCancel = token.onCancel(() => call.destroy(new Error('local model request cancelled')));
         }
-        call.on('timeout', () => call.destroy(new Error('local model timeout')));
+        call.on('timeout', () => call.destroy(new Error('local model timeout during '
+            + (path === '/api/generate'
+                ? 'answer generation (cold load or slow CPU generation)'
+                : path === '/api/tags' ? 'installed-model check' : 'model check'))));
         call.on('error', (error) => fail('local model request error: ' + error.message));
         call.write(body);
         call.end();
@@ -285,6 +288,78 @@ async function ensureModelInstalled(checked, token) {
         throw new Error('local model is not installed; no download was attempted: ' + checked.model);
     }
     return true;
+}
+
+// Short, bounded readiness check on loopback /api/tags + /api/ps. It never
+// loads or downloads a model; it only reports whether the selected model is
+// installed and currently resident in Ollama.
+async function getModelStatus(options, token) {
+    const checked = checkOptions(options);
+    const quick = Object.assign({}, checked, { timeoutMs: Math.min(checked.timeoutMs, 15000) });
+    const status = {
+        schema: 'ai-chat-model-status/v1',
+        host: quick.host,
+        port: quick.port,
+        model: quick.model,
+        checkedAt: new Date().toISOString(),
+        reachable: false,
+        installed: false,
+        resident: false,
+        expiresAt: null,
+        sizeBytes: null,
+        error: null
+    };
+    let tags;
+    try {
+        tags = await getJson(quick, '/api/tags', token);
+    } catch (error) {
+        if (token && token.aborted) { throw error; }
+        status.error = 'tags check failed: ' + describeFailure(error, quick.model);
+        return status;
+    }
+    if (token) { token.throwIfCanceled(); }
+    const installedModels = Array.isArray(tags.models) ? tags.models : [];
+    status.reachable = true;
+    status.installed = installedModels.some((entry) => entry
+        && (entry.name === quick.model || entry.model === quick.model));
+
+    let ps;
+    try {
+        ps = await getJson(quick, '/api/ps', token);
+    } catch (error) {
+        if (token && token.aborted) { throw error; }
+        status.error = 'ps check failed: ' + describeFailure(error, quick.model);
+        return status;
+    }
+    const loaded = Array.isArray(ps.models) ? ps.models : [];
+    const match = loaded.find((entry) => entry
+        && (entry.name === quick.model || entry.model === quick.model));
+    status.resident = !!match;
+    if (match) {
+        status.expiresAt = match.expires_at ? String(match.expires_at) : null;
+        status.sizeBytes = Number.isFinite(match.size) ? match.size
+            : (Number.isFinite(match.size_vram) ? match.size_vram : null);
+    }
+    return status;
+}
+
+// Turn a low-level adapter error into a short, actionable reason that fits the
+// 140-character label cap and never contains credentials or host paths.
+function describeFailure(error, model) {
+    const message = String((error && error.message) || error || 'unknown error');
+    if (message.includes('local model request cancelled')) { return 'cancelled by user'; }
+    if (message.includes('local model timeout')) {
+        return message.includes('answer generation')
+            ? 'timed out (900s) generating — likely cold load under host load; check status or use 0.5B'
+            : 'timed out (15s) checking installed model on loopback';
+    }
+    if (message.includes('not installed')) { return message.slice(0, 120); }
+    const match = message.match(/HTTP (\d+)/);
+    if (match) {
+        return 'local Ollama returned HTTP ' + match[1]
+            + ' (model may still be loading or busy under load)';
+    }
+    return message.slice(0, 120);
 }
 
 // Load the already-installed model ahead of the first real question, so the
@@ -587,6 +662,8 @@ module.exports = {
     isLoopback,
     validateReply,
     ensureModelInstalled,
+    getModelStatus,
+    describeFailure,
     warmModel,
     sendChat,
     sendExplain,

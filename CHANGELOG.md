@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.18
+
+- **Model readiness & clearer failures:** added `/api/tags` + `/api/ps` status
+  line in the chat header (`resident`, `installed, not loaded`, `unreachable`,
+  with UTC check time), a **Warm model** button (cancelable, loopback-only, no
+  download), and concise failure reasons distinguishing 900 s answer
+  generation/load timeouts, 15 s readiness-check timeouts and HTTP errors.
+  Status refreshes on panel open, model toggle/selection, warm-up, and after
+  model requests; cached status is included as a hint on fallback answers.
+- **Editor insertion actions (explicit click only):** assistant messages now
+  have **Insert at cursor** and **Replace selection** buttons (bounded text,
+  VS Code edit API only; never automatic, never direct file I/O).
+- **Secret input guard:** added `secret-guard.js` with local regex checks for
+  private keys, GitHub/Slack/AWS/JWT/API/Bearer tokens and credential
+  assignments. On detection, nothing is sent; the webview shows a
+  `Send anyway` / `Cancel` choice, and the extension enforces the same check
+  independently. Only category labels are shown — never the matched value.
+
 ## 0.1.17
 
 - Added two more editor right-click selection actions: **Explain selection in

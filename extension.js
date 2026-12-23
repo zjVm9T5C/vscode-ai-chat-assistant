@@ -7,10 +7,12 @@ const {
 } = require('./chat-data');
 const {
     sendChat, sendExplain, sendCodeContinue, continueChat, warmModel,
-    createCancelToken, DEFAULT_MODEL, MAX_EXPLAIN_PREDICT, normalizeModelName
+    getModelStatus, describeFailure, createCancelToken,
+    DEFAULT_MODEL, MAX_EXPLAIN_PREDICT, normalizeModelName
 } = require('./adapter');
 const { renderChatHtml } = require('./chat');
 const { offlineCodeContinue } = require('./code-detect');
+const { scanForSecrets, secretGuardNotice } = require('./secret-guard');
 const {
     FEATURE_IDS,
     normalizeFeatureFlags,
@@ -69,6 +71,152 @@ let continueCount = 0;
 let activeCancelToken = null;
 let webviewReady = false;
 let pendingWebviewMessages = [];
+// Last loopback /api/tags + /api/ps readiness snapshot (never credentials).
+let lastModelStatus = null;
+
+// Bounded readiness check used by the header status line and after failures.
+async function refreshModelStatus() {
+    const config = adapterOptions();
+    const quick = {
+        host: config.host,
+        port: config.port,
+        model: config.model,
+        timeoutMs: 15000
+    };
+    try {
+        lastModelStatus = await getModelStatus(quick);
+    } catch (error) {
+        lastModelStatus = {
+            schema: 'ai-chat-model-status/v1',
+            host: quick.host,
+            port: quick.port,
+            model: quick.model,
+            checkedAt: nowIso(),
+            reachable: false,
+            installed: false,
+            resident: false,
+            error: describeFailure(error, quick.model)
+        };
+    }
+    postToPanel({ type: 'modelStatus', status: lastModelStatus });
+    return lastModelStatus;
+}
+
+function statusHint() {
+    const status = lastModelStatus;
+    if (!status) { return ''; }
+    if (status.reachable === false) { return 'Model status: unreachable on loopback'; }
+    if (!status.installed) { return 'Model status: selected model not installed (no download attempted)'; }
+    return status.resident
+        ? 'Model status: resident in Ollama (ready)'
+        : 'Model status: installed but not loaded (cold load needed)';
+}
+
+function describeModelError(error, config) {
+    const reason = describeFailure(error, config && config.model);
+    const hint = statusHint();
+    return reason + (hint ? ' — ' + hint : '');
+}
+
+// Explicit user action only: inserts the chosen reply into the active editor
+// at the cursor or replaces the current selection using VS Code's edit API.
+// Never applies anything automatically and never reads/writes files directly.
+async function insertIntoEditor(text, mode) {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) {
+        postToPanel({
+            type: 'notice',
+            answer: 'No active editor. Open a file first, then click Insert at cursor or Replace selection.',
+            label: 'EDITOR INSERT — no active editor',
+            hints: []
+        });
+        return false;
+    }
+    const clean = String(text == null ? '' : text).slice(0, 20000);
+    if (!clean) { return false; }
+    const replace = mode === 'replace';
+    if (replace && editor.selection.isEmpty) {
+        postToPanel({
+            type: 'notice',
+            answer: 'Select the text you want to replace in the editor first, then click Replace selection.',
+            label: 'EDITOR INSERT — empty selection',
+            hints: []
+        });
+        return false;
+    }
+    const range = replace
+        ? editor.selection
+        : new vscode.Range(editor.selection.active, editor.selection.active);
+    const edit = new vscode.WorkspaceEdit();
+    edit.replace(editor.document.uri, range, clean);
+    const applied = await vscode.workspace.applyEdit(edit);
+    postToPanel({
+        type: 'notice',
+        answer: applied
+            ? (replace ? 'Replaced the editor selection with the reply (explicit action).'
+                : 'Inserted the reply at the editor cursor (explicit action).')
+            : 'VS Code did not apply the editor edit.',
+        label: applied ? 'EDITOR INSERT — applied' : 'EDITOR INSERT — failed',
+        hints: []
+    });
+    return applied === true;
+}
+
+// User-triggered Warm model: checks /api/ps and loads the selected installed
+// model ahead of a question. Uses the same cancelable loopback request path.
+async function warmModelRequest() {
+    const config = adapterOptions();
+    if (!config.enabled) {
+        postToPanel({
+            type: 'notice',
+            answer: 'Enable the installed loopback model first (Use installed model), then click Warm model.',
+            label: 'LOCAL MODEL — warm-up skipped',
+            hints: []
+        });
+        return false;
+    }
+    const token = beginModelRequest(
+        'LOCAL MODEL — warming',
+        'Checking /api/ps and loading ' + config.model + ' on loopback (no download). Click Cancel request to abort.'
+    );
+    try {
+        await warmModel({ host: config.host, port: config.port, model: config.model }, token);
+        if (token.aborted) { return false; }
+        postToPanel({
+            type: 'notice',
+            answer: 'Installed model is loaded and resident in Ollama. Replies are labelled LOCAL MODEL; verify them against host evidence before acting.',
+            label: 'LOCAL MODEL — warm and ready',
+            hints: []
+        });
+        await refreshModelStatus();
+        return true;
+    } catch (error) {
+        if (token.aborted) { return false; }
+        postToPanel({
+            type: 'notice',
+            answer: 'Warm-up failed: ' + describeModelError(error, config) + '. Chat stays on labelled offline answers until the model is available.',
+            label: 'LOCAL MODEL — unavailable',
+            hints: []
+        });
+        await refreshModelStatus();
+        return false;
+    } finally {
+        endModelRequest(token);
+    }
+}
+
+function guardInput(text, allowSecrets, label) {
+    if (allowSecrets === true) { return null; }
+    const scan = scanForSecrets(text);
+    if (!scan.flagged) { return null; }
+    postToPanel({
+        type: 'notice',
+        answer: secretGuardNotice(scan),
+        label: 'SECRET GUARD — nothing sent',
+        hints: []
+    });
+    return scan;
+}
 
 function postToPanel(message) {
     if (!currentPanel || !message) { return; }
@@ -693,12 +841,16 @@ async function setModelEnabled(enabled) {
             if (panel) {
                 panel.webview.postMessage({
                     type: 'notice',
-                    answer: 'Installed model warm-up failed: ' + error.message + '. Chat will stay on labelled offline answers until it is available.',
+                    answer: 'Installed model warm-up failed: ' + describeModelError(error, config)
+                        + '. Chat will stay on labelled offline answers until it is available.',
                     label: 'LOCAL MODEL — unavailable',
                     hints: []
                 });
             }
         });
+        void refreshModelStatus();
+    } else {
+        void refreshModelStatus();
     }
 
     if (currentPanel) {
@@ -723,6 +875,7 @@ async function setAdapterModel(model) {
     cancelModelRequest(false);
     await settings.update('adapter.model', name, target);
     await loadSnapshot();
+    void refreshModelStatus();
     if (currentPanel) {
         postToPanel({
             type: 'notice',
@@ -734,8 +887,10 @@ async function setAdapterModel(model) {
     return name;
 }
 
-async function answerMessage(message, topic) {
+async function answerMessage(message, topic, allowSecrets) {
     if (activeIsLocked()) { postLockedNotice(); return null; }
+    if (!String(message == null ? '' : message).trim()) { return null; }
+    if (guardInput(message, allowSecrets)) { return null; }
     const config = adapterOptions();
     let reply;
     // A new question invalidates the previous answer's continuation context.
@@ -764,11 +919,15 @@ async function answerMessage(message, topic) {
                     model: config.model
                 }, message, topic, token);
                 if (token.aborted) { return null; }
+                void refreshModelStatus();
             } catch (error) {
                 if (token.aborted) { return null; }
                 const fallback = offlineReply(message, topic);
-                fallback.label = 'LOCAL MODEL FALLBACK — offline answer (adapter unavailable: ' + error.message + ')';
+                fallback.label = 'LOCAL MODEL FALLBACK — offline answer ('
+                    + describeModelError(error, config) + ')';
+                fallback.hints = (fallback.hints || []).concat(statusHint() ? [statusHint()] : []);
                 reply = fallback;
+                void refreshModelStatus();
             } finally {
                 endModelRequest(token);
             }
@@ -896,10 +1055,13 @@ async function continueAnswer() {
                 token
             );
             if (token.aborted) { return null; }
+            void refreshModelStatus();
         } catch (error) {
             if (token.aborted) { return null; }
             reply = offlineReply('continue the previous answer', continuation.topic);
-            reply.label = 'LOCAL MODEL FALLBACK — continuation unavailable (adapter unavailable: ' + error.message + ')';
+            reply.label = 'LOCAL MODEL FALLBACK — continuation unavailable ('
+                + describeModelError(error, config) + ')';
+            void refreshModelStatus();
         }
     } finally {
         endModelRequest(token);
@@ -1019,10 +1181,11 @@ async function topicMessage(topic) {
 // pasted code/command/error becomes the model input for a long, detailed answer;
 // otherwise it falls back to deterministic offline developer notes. Every
 // outcome is clearly labelled; no token or credential is ever read.
-async function explainMessage(text) {
+async function explainMessage(text, allowSecrets) {
     if (activeIsLocked()) { postLockedNotice(); return null; }
     const input = String(text == null ? '' : text).trim();
     if (!input) { return null; }
+    if (guardInput(input, allowSecrets)) { return null; }
     cancelContinue();
     const config = adapterOptions();
     let reply;
@@ -1040,11 +1203,14 @@ async function explainMessage(text) {
                 explainPredict: config.explainPredict
             }, input, token);
             if (token.aborted) { return null; }
+            void refreshModelStatus();
         } catch (error) {
             if (token.aborted) { return null; }
             const fallback = developerExplain(input);
-            fallback.label = 'LOCAL MODEL FALLBACK — offline explanation (adapter unavailable: ' + error.message + ')';
+            fallback.label = 'LOCAL MODEL FALLBACK — offline explanation ('
+                + describeModelError(error, config) + ')';
             reply = fallback;
+            void refreshModelStatus();
         } finally {
             endModelRequest(token);
         }
@@ -1088,10 +1254,11 @@ async function explainMessage(text) {
 // or any other language/comment style. With the installed loopback model
 // enabled, the input is sent as a bounded prompt and the model returns code.
 // Otherwise a labelled offline scaffold is shown. No secrets, no files.
-async function codeContinueMessage(text) {
+async function codeContinueMessage(text, allowSecrets) {
     if (activeIsLocked()) { postLockedNotice(); return null; }
     const input = String(text == null ? '' : text).trim();
     if (!input) { return null; }
+    if (guardInput(input, allowSecrets)) { return null; }
     cancelContinue();
     const config = adapterOptions();
     let reply;
@@ -1109,11 +1276,14 @@ async function codeContinueMessage(text) {
                 explainPredict: config.explainPredict
             }, input, token);
             if (token.aborted) { return null; }
+            void refreshModelStatus();
         } catch (error) {
             if (token.aborted) { return null; }
             const fallback = offlineCodeContinue(input);
-            fallback.label = 'LOCAL MODEL FALLBACK — offline code scaffold (adapter unavailable: ' + error.message + ')';
+            fallback.label = 'LOCAL MODEL FALLBACK — offline code scaffold ('
+                + describeModelError(error, config) + ')';
             reply = fallback;
+            void refreshModelStatus();
         } finally {
             endModelRequest(token);
         }
@@ -1205,13 +1375,17 @@ function openPanel(context) {
         } else if (message.type === 'reloadWindow') {
             await vscode.commands.executeCommand('workbench.action.reloadWindow');
         } else if (message.type === 'send') {
-            await answerMessage(message.message, message.topic);
+            await answerMessage(message.message, message.topic, message.allowSecrets);
         } else if (message.type === 'topic') {
             await topicMessage(message.topic);
         } else if (message.type === 'explain') {
-            await explainMessage(message.text);
+            await explainMessage(message.text, message.allowSecrets);
         } else if (message.type === 'continueCode') {
-            await codeContinueMessage(message.text);
+            await codeContinueMessage(message.text, message.allowSecrets);
+        } else if (message.type === 'warmModel') {
+            await warmModelRequest();
+        } else if (message.type === 'insertIntoEditor') {
+            await insertIntoEditor(message.text, message.mode);
         } else if (message.type === 'getHints') {
             await getHints();
         } else if (message.type === 'autoConfig') {
@@ -1254,6 +1428,7 @@ function openPanel(context) {
         context.subscriptions.push(panel);
     }
     loadSnapshot();
+    void refreshModelStatus();
     return panel;
 }
 
@@ -1370,6 +1545,9 @@ module.exports = {
     continueAnswer,
     cancelContinue,
     cancelModelRequest,
+    warmModelRequest,
+    insertIntoEditor,
+    refreshModelStatus,
     setModelEnabled,
     setAdapterModel,
     MODEL_OPTIONS,

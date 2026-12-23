@@ -42,6 +42,21 @@ It uses the same loopback endpoint and model as
   `LOCAL MODEL — code continuation (<model>)`; failures fall back to a labelled
   offline code scaffold. The prompt tells the model not to invent real
   credentials and to use placeholders for connection examples.
+- Readiness: `getModelStatus()` performs two short (≤15 s) loopback GETs to
+  `/api/tags` and `/api/ps` and reports `reachable`, `installed`, `resident`,
+  `expiresAt`, `sizeBytes` and `checkedAt`. It never loads or downloads a model.
+  A **Warm model** button calls `warmModel()` with the same cancel token used
+  by chat requests.
+- Failure descriptions: `describeFailure()` maps timeouts to short actionable
+  reasons (900 s `answer generation` cold-load/generation timeout vs 15 s
+  readiness-check timeout), HTTP errors to `local Ollama returned HTTP <code>`,
+  and cancellation to `cancelled by user`. The extension appends the last known
+  status hint to fallback answers.
+- Secret guard: `secret-guard.js` scans user input locally for likely
+  credentials before any request (private keys, GitHub/Slack/AWS/JWT/API/Bearer
+  tokens, credential assignments). It returns only category labels, never
+  matched values. Webview requires an explicit **Send anyway** override, and
+  the extension repeats the check before sending.
 - Timeout: 900000 ms. Maximum response body: 256 KiB. Answer truncated to
   4000 characters.
 - Cancellation: each user-triggered model request gets a cancel token from

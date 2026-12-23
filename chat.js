@@ -2,6 +2,7 @@
 
 const crypto = require('crypto');
 const { OFFLINE_LABEL, TOPICS } = require('./chat-data');
+const { SECRET_PATTERNS } = require('./secret-guard');
 
 const STYLE = `
 :root { color-scheme: light dark; }
@@ -53,6 +54,15 @@ button.explain, button.copy-code { margin-top:7px; font-size:14px; padding:6px 1
   border-color: var(--vscode-panel-border, #5a6685); color: var(--vscode-foreground, #e6edf7);
   background: transparent; }
 .model-progress button { font-size:14px; padding:5px 9px; }
+button.insert, button.replace, button.msg-action { margin-top:7px; font-size:14px; padding:6px 10px;
+  border-color: var(--vscode-panel-border, #5a6685); color: var(--vscode-foreground, #e6edf7);
+  background: transparent; }
+.secret-guard { display:none; border:2px solid var(--vscode-editorWarning-foreground, #d29922);
+  border-radius:4px; padding:8px 10px; margin-bottom:10px;
+  background: var(--vscode-editorWidget-background, #18213a); }
+.secret-guard.visible { display:block; }
+.secret-guard .note { margin:0 0 8px; }
+.secret-guard button { margin-right:8px; }
 .composer { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start; }
 .footer-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center;
   border-top:2px solid var(--vscode-panel-border, #5a6685); padding-top:10px; margin-top:12px; }
@@ -205,6 +215,7 @@ body.easy-read textarea, body.easy-read .history-search, body.easy-read .rename-
 body.easy-read mark, body.easy-read .locked-bar, body.easy-read .footer-bar { border:2px solid #000000; background:#ffffff; }
 body.easy-read button, body.easy-read button.secondary, body.easy-read button.topic,
 body.easy-read button.explain, body.easy-read button.copy-code,
+body.easy-read button.insert, body.easy-read button.replace, body.easy-read button.msg-action,
 body.easy-read button.slide-toggle,
 body.easy-read button#makeSlide, body.easy-read button#makeSlide.on,
 body.easy-read button.icon, body.easy-read button#easyRead,
@@ -244,6 +255,11 @@ const SCRIPT = `
   var topics = __TOPICS_JSON__;
   var initialHistory = __HISTORY_JSON__;
   var easyRead = __EASY_READ_JSON__;
+  var secretPatternSources = __SECRET_PATTERNS_JSON__;
+  var secretRegexes = secretPatternSources.map(function (pattern) {
+    return { label: pattern.label, regex: new RegExp(pattern.source, 'gi') };
+  });
+  var pendingAction = null;
   var vscode = (typeof acquireVsCodeApi === 'function') ? acquireVsCodeApi() : null;
   var topic = 'kubernetes';
   var modelActive = !!initial.modelActive;
@@ -321,6 +337,70 @@ const SCRIPT = `
   function post(type, payload) {
     if (vscode) { vscode.postMessage(Object.assign({ type: type }, payload || {})); }
   }
+  function scanSecrets(text) {
+    var value = String(text == null ? '' : text).slice(0, 20000);
+    var labels = [];
+    for (var i = 0; i < secretRegexes.length; i += 1) {
+      secretRegexes[i].regex.lastIndex = 0;
+      if (secretRegexes[i].regex.test(value) && labels.indexOf(secretRegexes[i].label) === -1) {
+        labels.push(secretRegexes[i].label);
+      }
+    }
+    return { flagged: labels.length > 0, labels: labels };
+  }
+  function hideSecretGuard() {
+    pendingAction = null;
+    var box = document.getElementById('secretGuard');
+    if (box) { box.className = 'secret-guard'; box.textContent = ''; }
+  }
+  function showSecretGuard(labels) {
+    var box = document.getElementById('secretGuard');
+    if (!box) { return; }
+    box.innerHTML = '<div class="note">⚠ Secret guard: possible credential detected ('
+      + esc(labels.join(', ')) + '). Nothing was sent. Use placeholders such as DB_HOST/DB_USER/DB_PASS;'
+      + ' click "Send anyway" only if this is example text.</div>'
+      + '<button id="secretAllow" class="secondary">Send anyway</button>'
+      + '<button id="secretCancel" class="secondary">Cancel</button>';
+    box.className = 'secret-guard visible';
+    var allow = document.getElementById('secretAllow');
+    if (allow) {
+      allow.addEventListener('click', function () {
+        var action = pendingAction;
+        hideSecretGuard();
+        if (action) { post(action.type, Object.assign({}, action.payload, { allowSecrets: true })); }
+      });
+    }
+    var cancel = document.getElementById('secretCancel');
+    if (cancel) { cancel.addEventListener('click', function () { hideSecretGuard(); }); }
+  }
+  function guardAndPost(type, payload, guardText) {
+    var scan = scanSecrets(guardText);
+    if (scan.flagged) {
+      pendingAction = { type: type, payload: payload };
+      showSecretGuard(scan.labels);
+      return;
+    }
+    hideSecretGuard();
+    post(type, payload);
+  }
+  function renderModelStatus(status) {
+    var box = document.getElementById('modelStatus');
+    if (!box) { return; }
+    if (!status) {
+      box.textContent = 'Model status: unknown (click Warm model to check).';
+      box.title = '';
+      return;
+    }
+    var time = String(status.checkedAt || '').slice(11, 19);
+    var text;
+    if (status.reachable === false) { text = 'Model status: unreachable on loopback'; }
+    else if (!status.installed) { text = 'Model status: not installed (no download attempted)'; }
+    else if (status.resident) { text = 'Model status: resident in Ollama (ready)'; }
+    else { text = 'Model status: installed, not loaded (first reply needs a cold load)'; }
+    box.textContent = text + (time ? ' · checked ' + time + ' UTC' : '');
+    box.title = status.model + (status.error ? ' · ' + status.error : '')
+      + (status.expiresAt ? ' · resident until ' + status.expiresAt : '');
+  }
   function applyBodyClasses() {
     document.body.className = (easyRead ? 'easy-read ' : '') + (slideActive ? 'slides-open' : '');
   }
@@ -336,7 +416,7 @@ const SCRIPT = `
     if (bar) { bar.className = visible ? 'continue-bar visible' : 'continue-bar'; }
   }
   function setBusy(active) {
-    var ids = ['send', 'explain', 'continueCode', 'continue', 'modelToggle', 'modelSelect'];
+    var ids = ['send', 'explain', 'continueCode', 'continue', 'modelToggle', 'modelSelect', 'warmModel'];
     for (var i = 0; i < ids.length; i += 1) {
       var control = document.getElementById(ids[i]);
       if (control) { control.disabled = !!active; }
@@ -431,7 +511,25 @@ const SCRIPT = `
       html += '<button class="copy-code" data-copy="' + sourceIndex +
         '" title="Copy the first fenced code block to the clipboard (no file changes)">Copy code</button>';
     }
+    if (role === 'assistant') {
+      html += '<button class="insert" data-insert="cursor" data-source="' + sourceIndex +
+        '" title="Explicit action: insert this reply at the active editor cursor">Insert at cursor</button>';
+      html += '<button class="replace" data-insert="replace" data-source="' + sourceIndex +
+        '" title="Explicit action: replace the current editor selection with this reply">Replace selection</button>';
+    }
     box.innerHTML = html;
+    var insertButton = box.querySelector('button.insert');
+    if (insertButton) {
+      insertButton.addEventListener('click', function () {
+        post('insertIntoEditor', { text: explainSources[sourceIndex], mode: 'cursor' });
+      });
+    }
+    var replaceButton = box.querySelector('button.replace');
+    if (replaceButton) {
+      replaceButton.addEventListener('click', function () {
+        post('insertIntoEditor', { text: explainSources[sourceIndex], mode: 'replace' });
+      });
+    }
     var copyButton = box.querySelector('button.copy-code');
     if (copyButton) {
       copyButton.addEventListener('click', function () {
@@ -445,7 +543,8 @@ const SCRIPT = `
     var explainButton = box.querySelector('button.explain');
     if (explainButton) {
       explainButton.addEventListener('click', function () {
-        post('explain', { text: explainSources[sourceIndex] });
+        var source = String(explainSources[sourceIndex] || '');
+        guardAndPost('explain', { text: source }, source);
       });
     }
     var quoteButton = box.querySelector('button.quote');
@@ -860,6 +959,13 @@ const SCRIPT = `
     var input = document.getElementById('prompt');
     var message = input.value.trim();
     if (!message) { return; }
+    var scan = scanSecrets(message);
+    if (scan.flagged) {
+      pendingAction = { type: 'send', payload: { message: message, topic: topic } };
+      showSecretGuard(scan.labels);
+      return;
+    }
+    hideSecretGuard();
     add('user', message, '', []);
     input.value = '';
     setContinue(false);
@@ -879,14 +985,17 @@ const SCRIPT = `
     var text = document.getElementById('prompt').value.trim();
     if (!text) { return; }
     setContinue(false);
-    post('explain', { text: text });
+    guardAndPost('explain', { text: text }, text);
   });
   document.getElementById('continueCode').addEventListener('click', function () {
     if (activeLocked) { return; }
     var text = document.getElementById('prompt').value.trim();
     if (!text) { return; }
     setContinue(false);
-    post('continueCode', { text: text });
+    guardAndPost('continueCode', { text: text }, text);
+  });
+  document.getElementById('warmModel').addEventListener('click', function () {
+    post('warmModel');
   });
   document.getElementById('modelToggle').addEventListener('click', function () {
     post('toggleModel', { enabled: !modelActive });
@@ -1007,6 +1116,8 @@ const SCRIPT = `
           input.focus();
         }
       }
+    } else if (message.type === 'modelStatus') {
+      renderModelStatus(message.status || null);
     } else if (message.type === 'clearContinue') {
       setContinue(false);
     } else if (message.type === 'easyReadState') {
@@ -1050,7 +1161,10 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         .replace('__INITIAL_JSON__', jsonForScript(state))
         .replace('__TOPICS_JSON__', jsonForScript(TOPICS))
         .replace('__HISTORY_JSON__', jsonForScript(initialHistory))
-        .replace('__EASY_READ_JSON__', easyRead === true ? 'true' : 'false');
+        .replace('__EASY_READ_JSON__', easyRead === true ? 'true' : 'false')
+        .replace('__SECRET_PATTERNS_JSON__', jsonForScript(
+            SECRET_PATTERNS.map((pattern) => ({ label: pattern.label, source: pattern.source }))
+        ));
     return [
         '<!DOCTYPE html>',
         '<html lang="en">',
@@ -1061,7 +1175,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '<style nonce="' + nonce + '">' + STYLE + '</style>',
         '</head>',
         '<body class="' + escHtml(featureClasses(state.features)) + '">',
-        '<header><h1>AI Chat Assistant</h1><span class="badge" id="badge">' + escHtml(OFFLINE_LABEL) + '</span><label class="model-picker" for="modelSelect">Model <select id="modelSelect" title="Choose an installed loopback model; used only when the installed model is enabled"></select></label><button id="modelToggle" class="secondary">Use installed model</button><button id="easyRead" aria-pressed="false" title="Plain high-contrast text, larger and without coloured labels">Easy read</button></header>',
+        '<header><h1>AI Chat Assistant</h1><span class="badge" id="badge">' + escHtml(OFFLINE_LABEL) + '</span><label class="model-picker" for="modelSelect">Model <select id="modelSelect" title="Choose an installed loopback model; used only when the installed model is enabled"></select></label><button id="modelToggle" class="secondary">Use installed model</button><button id="warmModel" class="secondary" title="Check /api/ps and load the selected installed model ahead of time (loopback only, no download)">Warm model</button><button id="easyRead" aria-pressed="false" title="Plain high-contrast text, larger and without coloured labels">Easy read</button></header>',
         '<aside id="slideDeck" aria-label="Slide deck">',
         '<div class="slide-deck-head"><h2>SLIDES</h2><button id="slideClose" class="secondary" title="Close the slide deck">Close</button></div>',
         '<div id="slideHint" class="slide-hint">Click a number to jump. Keys: ← / → move, Home / End jump, Esc closes.</div>',
@@ -1086,6 +1200,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '<h2 id="currentTitle" class="current-title"></h2>',
         '<div id="meta" class="note"></div>',
         '<div id="modelNote" class="note"></div>',
+        '<div id="modelStatus" class="note" role="status">Model status: unknown (click Warm model to check).</div>',
         '<div class="topics" id="topics"></div>',
         '<div id="modelProgress" class="model-progress" role="status" aria-live="polite"></div>',
         '<div id="messages"></div>',
@@ -1095,6 +1210,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '<button id="cancelContinue" class="secondary">Cancel</button>',
         '</div>',
         '<div id="lockedBar" class="locked-bar" role="status"><span class="note">🔒 This conversation is locked. New messages are disabled; unlock to resume.</span><button id="unlockHere" class="secondary">Unlock conversation</button></div>',
+        '<div id="secretGuard" class="secret-guard" role="alert"></div>',
         '<div class="composer">',
         '<textarea id="prompt" placeholder="Ask a question, or type a code comment like: // php code echo hello word with reverse engnier  |  # python code function connect to database"></textarea>',
         '<button id="send">Send</button>',
