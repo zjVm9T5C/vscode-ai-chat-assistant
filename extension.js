@@ -1215,10 +1215,24 @@ function activate(context) {
                 });
             }
         }),
+        vscode.commands.registerCommand('aiChat.askSelection', async () => {
+            const editor = vscode.window.activeTextEditor;
+            const selected = editor ? String(editor.document.getText(editor.selection) || '').trim() : '';
+            openPanel(context);
+            if (currentPanel) {
+                currentPanel.webview.postMessage({
+                    type: 'prefill',
+                    text: selected,
+                    label: 'SELECTION — ready to ask'
+                });
+            }
+            return selected;
+        }),
         vscode.commands.registerCommand('aichat.open', () => openPanel(context)),
         vscode.commands.registerCommand('aichat.getHints', () => getHints()),
         vscode.commands.registerCommand('aichat.autoConfig', () => autoConfigure()),
         vscode.commands.registerCommand('aichat.continueCode', () => vscode.commands.executeCommand('aiChat.continueCode')),
+        vscode.commands.registerCommand('aichat.askSelection', () => vscode.commands.executeCommand('aiChat.askSelection')),
         vscode.commands.registerCommand('aiChat.reloadWindow', () =>
             vscode.commands.executeCommand('workbench.action.reloadWindow')),
         vscode.commands.registerCommand('aichat.reloadWindow', () =>

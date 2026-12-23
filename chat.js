@@ -927,6 +927,18 @@ const SCRIPT = `
     } else if (message.type === 'notice') {
       setProgress(false);
       add('assistant', message.answer || '', message.label || '', message.hints || []);
+    } else if (message.type === 'prefill') {
+      var input = document.getElementById('prompt');
+      if (input) {
+        var text = String(message.text || '');
+        if (text) {
+          input.value = text;
+          input.focus();
+          input.selectionStart = input.selectionEnd = input.value.length;
+        } else {
+          input.focus();
+        }
+      }
     } else if (message.type === 'clearContinue') {
       setContinue(false);
     } else if (message.type === 'easyReadState') {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.16
+
+- Added editor context-menu command **Ask in Chat AI Assistant** (right-click
+  selected code/text in a file). It opens AI Chat Assistant and pre-fills the
+  composer with the selected text so you can Send / Explain / Continue code.
+
 ## 0.1.15
 
 - Updated **Continue this paragraph**: when a model reply is truncated, Continue
