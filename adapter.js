@@ -110,11 +110,53 @@ function checkPath(path) {
     return path;
 }
 
-function getJson(checked, path) {
+// Minimal cancellation token shared by one in-flight extension request. Calling
+// cancel() destroys the active HTTP socket so the extension host does not keep
+// waiting on a long Ollama cold load; callers check token.aborted so a cancelled
+// request never posts a fallback or a stale reply.
+function createCancelToken() {
+    const listeners = new Set();
+    const token = {
+        aborted: false,
+        cancel() {
+            if (token.aborted) { return; }
+            token.aborted = true;
+            for (const listener of Array.from(listeners)) {
+                try { listener(); } catch (_) { /* never propagate */ }
+            }
+            listeners.clear();
+        },
+        onCancel(listener) {
+            if (token.aborted) { listener(); return () => {}; }
+            listeners.add(listener);
+            return () => { listeners.delete(listener); };
+        },
+        throwIfCanceled() {
+            if (token.aborted) { throw new Error('local model request cancelled'); }
+        }
+    };
+    return token;
+}
+
+function getJson(checked, path, token) {
     return new Promise((resolve, reject) => {
         let settled = false;
+        let offCancel = null;
+        function cleanup() {
+            if (offCancel) { offCancel(); offCancel = null; }
+        }
         function fail(message) {
-            if (!settled) { settled = true; reject(new Error(message)); }
+            if (!settled) {
+                settled = true;
+                cleanup();
+                reject(new Error(token && token.aborted ? 'local model request cancelled' : message));
+            }
+        }
+        function succeed(value) {
+            if (!settled) { settled = true; cleanup(); resolve(value); }
+        }
+        if (token) {
+            try { token.throwIfCanceled(); } catch (error) { fail(error.message); return; }
         }
 
         const target = {
@@ -144,29 +186,45 @@ function getJson(checked, path) {
             });
             response.on('end', () => {
                 try {
-                    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-                    if (!settled) { settled = true; resolve(value); }
+                    succeed(JSON.parse(Buffer.concat(chunks).toString('utf8')));
                 } catch (error) {
                     fail('invalid local model response: ' + error.message);
                 }
             });
             response.on('error', (error) => fail('local model response error: ' + error.message));
         });
+        if (token) {
+            offCancel = token.onCancel(() => call.destroy(new Error('local model request cancelled')));
+        }
         call.on('timeout', () => call.destroy(new Error('local model timeout')));
         call.on('error', (error) => fail('local model request error: ' + error.message));
         call.end();
     });
 }
 
-function postJson(checked, path, payload) {
+function postJson(checked, path, payload, token) {
     const body = Buffer.from(JSON.stringify(payload), 'utf8');
     if (body.length > MAX_PROMPT_BYTES) {
         return Promise.reject(new Error('prompt exceeded size limit'));
     }
     return new Promise((resolve, reject) => {
         let settled = false;
+        let offCancel = null;
+        function cleanup() {
+            if (offCancel) { offCancel(); offCancel = null; }
+        }
         function fail(message) {
-            if (!settled) { settled = true; reject(new Error(message)); }
+            if (!settled) {
+                settled = true;
+                cleanup();
+                reject(new Error(token && token.aborted ? 'local model request cancelled' : message));
+            }
+        }
+        function succeed(value) {
+            if (!settled) { settled = true; cleanup(); resolve(value); }
+        }
+        if (token) {
+            try { token.throwIfCanceled(); } catch (error) { fail(error.message); return; }
         }
 
         const target = {
@@ -200,14 +258,16 @@ function postJson(checked, path, payload) {
             });
             response.on('end', () => {
                 try {
-                    const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-                    if (!settled) { settled = true; resolve(value); }
+                    succeed(JSON.parse(Buffer.concat(chunks).toString('utf8')));
                 } catch (error) {
                     fail('invalid local model response: ' + error.message);
                 }
             });
             response.on('error', (error) => fail('local model response error: ' + error.message));
         });
+        if (token) {
+            offCancel = token.onCancel(() => call.destroy(new Error('local model request cancelled')));
+        }
         call.on('timeout', () => call.destroy(new Error('local model timeout')));
         call.on('error', (error) => fail('local model request error: ' + error.message));
         call.write(body);
@@ -217,8 +277,8 @@ function postJson(checked, path, payload) {
 
 // Refuse to ask a model that is not already present. This prevents Ollama from
 // downloading a model on demand, which is explicitly out of scope.
-async function ensureModelInstalled(checked) {
-    const tags = await getJson(checked, '/api/tags');
+async function ensureModelInstalled(checked, token) {
+    const tags = await getJson(checked, '/api/tags', token);
     const models = Array.isArray(tags.models) ? tags.models : [];
     const found = models.some((entry) => entry && (entry.name === checked.model || entry.model === checked.model));
     if (!found) {
@@ -230,16 +290,16 @@ async function ensureModelInstalled(checked) {
 // Load the already-installed model ahead of the first real question, so the
 // chat is not stuck behind a cold load. Still fails closed if the model is
 // absent; it never asks Ollama to download anything.
-async function warmModel(options) {
+async function warmModel(options, token) {
     const checked = checkOptions(options);
-    await ensureModelInstalled(checked);
+    await ensureModelInstalled(checked, token);
     await postJson(checked, '/api/generate', {
         model: checked.model,
         prompt: 'Reply with exactly: OK',
         stream: false,
         keep_alive: '30m',
         options: { temperature: 0, num_predict: 1, num_ctx: 64 }
-    });
+    }, token);
     return true;
 }
 
@@ -262,9 +322,9 @@ function continuationState(result) {
     return { context, truncated };
 }
 
-async function sendChat(options, message, topic) {
+async function sendChat(options, message, topic, token) {
     const checked = checkOptions(options);
-    await ensureModelInstalled(checked);
+    await ensureModelInstalled(checked, token);
 
     const result = await postJson(checked, '/api/generate', {
         model: checked.model,
@@ -272,7 +332,7 @@ async function sendChat(options, message, topic) {
         stream: false,
         keep_alive: '30m',
         options: { temperature: 0, num_predict: NUM_PREDICT, num_ctx: NUM_CTX }
-    });
+    }, token);
 
     if (typeof result.response !== 'string' || result.response.trim().length === 0) {
         throw new Error('local model returned an empty answer');
@@ -312,13 +372,13 @@ function buildExplainPrompt(text) {
 // Sends the Explain button's input to the selected installed loopback model and
 // returns a longer labelled answer. Always uses /api/tags pre-flight and the
 // same loopback-only bounds as sendChat; never downloads a model.
-async function sendExplain(options, text) {
+async function sendExplain(options, text, token) {
     const checked = checkOptions(options);
     const input = String(text || '').trim();
     if (!input) {
         throw new Error('nothing to explain');
     }
-    await ensureModelInstalled(checked);
+    await ensureModelInstalled(checked, token);
     const prompt = buildExplainPrompt(input);
     if (Buffer.byteLength(prompt, 'utf8') > MAX_PROMPT_BYTES) {
         throw new Error('explain input exceeded size limit');
@@ -334,7 +394,7 @@ async function sendExplain(options, text) {
             num_predict: checked.explainPredict,
             num_ctx: EXPLAIN_NUM_CTX
         }
-    });
+    }, token);
 
     if (typeof result.response !== 'string' || result.response.trim().length === 0) {
         throw new Error('local model returned an empty explanation');
@@ -373,11 +433,11 @@ function buildCodePrompt(text) {
     ].join('\n');
 }
 
-async function sendCodeContinue(options, text) {
+async function sendCodeContinue(options, text, token) {
     const checked = checkOptions(options);
     const input = String(text || '').trim();
     if (!input) { throw new Error('nothing to continue'); }
-    await ensureModelInstalled(checked);
+    await ensureModelInstalled(checked, token);
     const prompt = buildCodePrompt(input);
     if (Buffer.byteLength(prompt, 'utf8') > MAX_PROMPT_BYTES) {
         throw new Error('code input exceeded size limit');
@@ -393,7 +453,7 @@ async function sendCodeContinue(options, text) {
             num_predict: checked.explainPredict,
             num_ctx: CODE_NUM_CTX
         }
-    });
+    }, token);
 
     if (typeof result.response !== 'string' || result.response.trim().length === 0) {
         throw new Error('local model returned an empty code answer');
@@ -467,7 +527,7 @@ function detectRepetition(answer, prior) {
 // "continue this paragraph please :" instruction keeps the small deterministic
 // model in paragraph-continuation mode instead of restarting the answer.
 // This is still the same installed model on loopback; no new model is loaded.
-async function continueChat(options, context, topic, priorAnswer) {
+async function continueChat(options, context, topic, priorAnswer, token) {
     const checked = checkOptions(options);
     if (!Array.isArray(context) || context.length === 0) {
         throw new Error('no continuation context available');
@@ -476,7 +536,7 @@ async function continueChat(options, context, topic, priorAnswer) {
     if (!prior) {
         throw new Error('no previous answer available to continue');
     }
-    await ensureModelInstalled(checked);
+    await ensureModelInstalled(checked, token);
 
     const tail = prior.slice(-120);
     const result = await postJson(checked, '/api/generate', {
@@ -486,7 +546,7 @@ async function continueChat(options, context, topic, priorAnswer) {
         stream: false,
         keep_alive: '30m',
         options: { temperature: 0, num_predict: NUM_PREDICT, num_ctx: NUM_CTX }
-    });
+    }, token);
 
     if (typeof result.response !== 'string' || result.response.trim().length === 0) {
         throw new Error('local model returned an empty continuation');
@@ -522,6 +582,7 @@ module.exports = {
     EXPLAIN_PREDICT_BY_MODEL,
     MAX_EXPLAIN_PREDICT,
     EXPLAIN_NUM_CTX,
+    createCancelToken,
     normalizeModelName,
     isLoopback,
     validateReply,

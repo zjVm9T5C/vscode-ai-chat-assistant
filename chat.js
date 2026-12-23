@@ -49,9 +49,10 @@ button.topic.active { border:2px solid var(--vscode-foreground, #e6edf7); font-w
   border:1px solid var(--vscode-panel-border, #5a6685);
   background: var(--vscode-textCodeBlock-background, #0a0f22); }
 .msg code { padding:1px 3px; border-bottom:1px solid var(--vscode-panel-border, #5a6685); }
-button.explain { margin-top:7px; font-size:14px; padding:6px 10px;
+button.explain, button.copy-code { margin-top:7px; font-size:14px; padding:6px 10px;
   border-color: var(--vscode-panel-border, #5a6685); color: var(--vscode-foreground, #e6edf7);
   background: transparent; }
+.model-progress button { font-size:14px; padding:5px 9px; }
 .composer { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start; }
 .footer-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center;
   border-top:2px solid var(--vscode-panel-border, #5a6685); padding-top:10px; margin-top:12px; }
@@ -203,7 +204,8 @@ body.easy-read .chat-item.slide-on, body.easy-read .chat-item.active.slide-on,
 body.easy-read textarea, body.easy-read .history-search, body.easy-read .rename-input,
 body.easy-read mark, body.easy-read .locked-bar, body.easy-read .footer-bar { border:2px solid #000000; background:#ffffff; }
 body.easy-read button, body.easy-read button.secondary, body.easy-read button.topic,
-body.easy-read button.explain, body.easy-read button.slide-toggle,
+body.easy-read button.explain, body.easy-read button.copy-code,
+body.easy-read button.slide-toggle,
 body.easy-read button#makeSlide, body.easy-read button#makeSlide.on,
 body.easy-read button.icon, body.easy-read button#easyRead,
 body.easy-read button#slideClose, body.easy-read button#lockChat,
@@ -254,6 +256,8 @@ const SCRIPT = `
   // cleared on any new state from the extension and by a watchdog, so an
   // interrupted cold load cannot leave a permanent "waiting" bubble.
   var progressTimer = null;
+  var progressTick = null;
+  var progressStart = 0;
   var slideActive = false;
   var slideIndex = 0;
   var slideMessages = [];
@@ -331,18 +335,41 @@ const SCRIPT = `
     var bar = document.getElementById('continueBar');
     if (bar) { bar.className = visible ? 'continue-bar visible' : 'continue-bar'; }
   }
-  function setProgress(active, label, text) {
+  function setBusy(active) {
+    var ids = ['send', 'explain', 'continueCode', 'continue', 'modelToggle', 'modelSelect'];
+    for (var i = 0; i < ids.length; i += 1) {
+      var control = document.getElementById(ids[i]);
+      if (control) { control.disabled = !!active; }
+    }
+  }
+  function setProgress(active, label, text, cancelable) {
     var bar = document.getElementById('modelProgress');
     if (!bar) { return; }
     if (progressTimer) { clearTimeout(progressTimer); progressTimer = null; }
+    if (progressTick) { clearInterval(progressTick); progressTick = null; }
+    setBusy(!!active);
     if (!active) {
       bar.className = 'model-progress';
       bar.textContent = '';
       return;
     }
     bar.innerHTML = '<span class="label">' + esc(label || 'LOCAL MODEL — loading') +
-      '</span><span class="note">' + esc(text || 'Waiting for the installed loopback model.') + '</span>';
+      '</span><span class="note">' + esc(text || 'Waiting for the installed loopback model.') +
+      '</span><span class="note" id="modelElapsed">0s elapsed</span>' +
+      (cancelable === false ? '' : '<button id="cancelRequest" class="secondary" title="Abort the in-flight loopback model request">Cancel request</button>');
     bar.className = 'model-progress visible';
+    var cancelButton = document.getElementById('cancelRequest');
+    if (cancelButton) {
+      cancelButton.addEventListener('click', function () {
+        cancelButton.disabled = true;
+        post('cancelRequest');
+      });
+    }
+    progressStart = Date.now();
+    progressTick = setInterval(function () {
+      var elapsed = document.getElementById('modelElapsed');
+      if (elapsed) { elapsed.textContent = Math.round((Date.now() - progressStart) / 1000) + 's elapsed'; }
+    }, 1000);
     // Safety net: if the extension host is lost mid-request, no reply or
     // history update will arrive. Never leave the panel saying "waiting".
     progressTimer = setTimeout(function () {
@@ -352,6 +379,33 @@ const SCRIPT = `
         + 'Reload the window and retry, or switch back to offline answers.',
         'LOCAL MODEL — no response', []);
     }, 20 * 60 * 1000);
+  }
+  function copyToClipboard(text, button) {
+    function done(ok) {
+      if (!button) { return; }
+      button.textContent = ok ? 'Copied ✓' : 'Copy failed';
+      setTimeout(function () { button.textContent = 'Copy code'; }, 1800);
+    }
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(text).then(function () { done(true); },
+        function () { done(fallbackCopy(text)); });
+      return;
+    }
+    done(fallbackCopy(text));
+  }
+  function fallbackCopy(text) {
+    try {
+      var area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.opacity = '0';
+      document.body.appendChild(area);
+      area.select();
+      var ok = document.execCommand('copy');
+      document.body.removeChild(area);
+      return ok;
+    } catch (e) { return false; }
   }
   function add(role, text, label, hints) {
     var box = document.createElement('div');
@@ -373,7 +427,21 @@ const SCRIPT = `
     }
     html += '<button class="quote" data-quote="' + sourceIndex +
       '" title="Insert this message into the composer as a Markdown quote">Quote</button>';
+    if (role === 'assistant' && String(text || '').indexOf(tick + tick + tick) !== -1) {
+      html += '<button class="copy-code" data-copy="' + sourceIndex +
+        '" title="Copy the first fenced code block to the clipboard (no file changes)">Copy code</button>';
+    }
     box.innerHTML = html;
+    var copyButton = box.querySelector('button.copy-code');
+    if (copyButton) {
+      copyButton.addEventListener('click', function () {
+        var raw = String(explainSources[sourceIndex] || '');
+        var parts = raw.split(tick + tick + tick);
+        var code = parts.length > 2 ? parts[1].replace(/^[^\\n]*\\n/, '').trim() : '';
+        if (!code) { return; }
+        copyToClipboard(code, copyButton);
+      });
+    }
     var explainButton = box.querySelector('button.explain');
     if (explainButton) {
       explainButton.addEventListener('click', function () {
@@ -951,6 +1019,7 @@ const SCRIPT = `
   renderContext(initial);
   renderHistory(initialHistory);
   renderMessagesFromHistory(initialHistory);
+  post('ready');
 })();
 `;
 

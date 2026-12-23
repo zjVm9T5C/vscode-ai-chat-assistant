@@ -6,8 +6,8 @@ const {
     chatDocumentText, HINTS_LABEL, CHAT_EXPORT_LABEL, TOPICS, TOPIC_LABEL, REPLY_SCHEMA
 } = require('./chat-data');
 const {
-    sendChat, sendExplain, sendCodeContinue, continueChat, warmModel, DEFAULT_MODEL,
-    MAX_EXPLAIN_PREDICT, normalizeModelName
+    sendChat, sendExplain, sendCodeContinue, continueChat, warmModel,
+    createCancelToken, DEFAULT_MODEL, MAX_EXPLAIN_PREDICT, normalizeModelName
 } = require('./adapter');
 const { renderChatHtml } = require('./chat');
 const { offlineCodeContinue } = require('./code-detect');
@@ -62,6 +62,57 @@ let easyRead = null;
 // context is replayed into another conversation.
 let continuation = null;
 let continueCount = 0;
+// At most one installed-model request is in flight. Its cancel token destroys
+// the loopback HTTP socket on demand and prevents a stale reply from landing
+// in another chat. Messages sent before the webview finishes loading are queued
+// and flushed when the webview posts 'ready'.
+let activeCancelToken = null;
+let webviewReady = false;
+let pendingWebviewMessages = [];
+
+function postToPanel(message) {
+    if (!currentPanel || !message) { return; }
+    if (webviewReady) {
+        const panel = currentPanel;
+        panel.webview.postMessage(message);
+    } else if (pendingWebviewMessages.length < 30) {
+        pendingWebviewMessages.push(message);
+    }
+}
+
+function beginModelRequest(label, answer) {
+    cancelModelRequest(false);
+    const token = createCancelToken();
+    activeCancelToken = token;
+    postToPanel({ type: 'progress', active: true, cancelable: true, label, answer });
+    return token;
+}
+
+function endModelRequest(token) {
+    if (activeCancelToken && (!token || activeCancelToken === token)) {
+        activeCancelToken = null;
+    }
+    postToPanel({ type: 'progress', active: false });
+}
+
+// Explicit user Cancel: aborts the loopback HTTP request and shows a labelled
+// notice. No offline fallback or model reply is added for a cancelled request.
+function cancelModelRequest(showNotice) {
+    const token = activeCancelToken;
+    if (!token) { return false; }
+    token.cancel();
+    activeCancelToken = null;
+    postToPanel({ type: 'progress', active: false });
+    if (showNotice !== false) {
+        postToPanel({
+            type: 'notice',
+            answer: 'Local model request cancelled; no reply was added and no fallback was used.',
+            label: 'LOCAL MODEL — cancelled',
+            hints: []
+        });
+    }
+    return true;
+}
 
 // --- local chat history ------------------------------------------------------
 // All helpers below operate on plain, sanitized objects. A malformed or stale
@@ -208,7 +259,7 @@ function historyView() {
 
 function postHistory() {
     if (currentPanel) {
-        currentPanel.webview.postMessage({ type: 'history', history: historyView() });
+        postToPanel({ type: 'history', history: historyView() });
     }
 }
 
@@ -259,7 +310,7 @@ async function reloadLocalState(context) {
     await loadSnapshot();
     postHistory();
     if (currentPanel) {
-        currentPanel.webview.postMessage({ type: 'easyReadState', enabled: easyRead === true });
+        postToPanel({ type: 'easyReadState', enabled: easyRead === true });
     }
     return true;
 }
@@ -318,6 +369,7 @@ async function newChat() {
         state.chats.shift();
     }
     state.activeId = chat.id;
+    cancelModelRequest(false);
     cancelContinue();
     await saveHistory();
     postHistory();
@@ -329,7 +381,10 @@ async function selectChat(id) {
     const requested = asText(id, 80);
     const found = state.chats.find((chat) => chat.id === requested);
     if (!found) { return null; }
-    if (state.activeId !== found.id) { cancelContinue(); }
+    if (state.activeId !== found.id) {
+        cancelModelRequest(false);
+        cancelContinue();
+    }
     state.activeId = found.id;
     await saveHistory();
     postHistory();
@@ -367,7 +422,10 @@ async function deleteChat(id) {
             String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
         state.activeId = recent.id;
     }
-    if (wasActive) { cancelContinue(); }
+    if (wasActive) {
+        cancelModelRequest(false);
+        cancelContinue();
+    }
     await saveHistory();
     postHistory();
     return true;
@@ -381,6 +439,7 @@ async function clearChat() {
     chat.messages = [];
     chat.title = 'New chat';
     chat.updatedAt = nowIso();
+    cancelModelRequest(false);
     cancelContinue();
     await saveHistory();
     postHistory();
@@ -399,7 +458,7 @@ function activeIsLocked() {
 
 function postLockedNotice() {
     if (currentPanel) {
-        currentPanel.webview.postMessage({
+        postToPanel({
             type: 'notice',
             answer: 'This conversation is locked. Unlock it before adding messages or clearing it.',
             label: 'CONVERSATION LOCKED — read only',
@@ -551,7 +610,7 @@ async function autoConfigure(options) {
 
     if (!plan.enabled) {
         if (!opts.silent && currentPanel) {
-            currentPanel.webview.postMessage({
+            postToPanel({
                 type: 'notice',
                 answer: autoConfigSummary(plan),
                 label: 'AUTO CONFIG — off',
@@ -570,7 +629,7 @@ async function autoConfigure(options) {
 
     await loadSnapshot();
     if (!opts.silent && currentPanel) {
-        currentPanel.webview.postMessage({
+        postToPanel({
             type: 'notice',
             answer: autoConfigSummary(plan),
             label: 'AUTO CONFIG — applied from VS Code JSON',
@@ -598,7 +657,7 @@ async function loadSnapshot() {
 
 function postState() {
     if (currentPanel && cachedState) {
-        currentPanel.webview.postMessage({ type: 'snapshot', state: cachedState });
+        postToPanel({ type: 'snapshot', state: cachedState });
     }
 }
 
@@ -610,8 +669,9 @@ async function setModelEnabled(enabled) {
     const target = vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : undefined;
     await settings.update('adapter.enabled', value, target);
     await loadSnapshot();
-    // Disabling the model invalidates any pending continuation context.
+    // Disabling the model invalidates any pending request or continuation.
     if (!value) {
+        cancelModelRequest(false);
         cancelContinue();
     }
 
@@ -642,7 +702,7 @@ async function setModelEnabled(enabled) {
     }
 
     if (currentPanel) {
-        currentPanel.webview.postMessage({
+        postToPanel({
             type: 'notice',
             answer: value
                 ? 'Installed loopback model enabled (' + config.model + '). It is checked against /api/tags first, so no model is downloaded. Settings Guard will show WARN while opt-in is active.'
@@ -660,10 +720,11 @@ async function setAdapterModel(model) {
     const name = normalizeModelName(model);
     const settings = vscode.workspace.getConfiguration('aiChat');
     const target = vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : undefined;
+    cancelModelRequest(false);
     await settings.update('adapter.model', name, target);
     await loadSnapshot();
     if (currentPanel) {
-        currentPanel.webview.postMessage({
+        postToPanel({
             type: 'notice',
             answer: 'Selected installed model: ' + name + '. It is used only when the installed loopback model is enabled; /api/tags is checked before each request and no model is downloaded.',
             label: 'LOCAL MODEL — selection saved',
@@ -689,36 +750,33 @@ async function answerMessage(message, topic) {
 
     try {
         if (config.enabled) {
-            if (currentPanel) {
-                // A status bar, not a chat bubble. A cold load on this CPU-only
-                // host can take many minutes; an interrupted request used to
-                // leave a permanent "LOCAL MODEL — waiting" message because
-                // only a later history re-render removed it.
-                currentPanel.webview.postMessage({
-                    type: 'progress',
-                    active: true,
-                    answer: 'Asking the installed loopback model. On this host a cold reply can take several minutes; the answer will be labelled LOCAL MODEL.',
-                    label: 'LOCAL MODEL — loading'
-                });
-            }
+            // A status bar with a Cancel button, not a chat bubble. A cold load
+            // on this CPU-only host can take many minutes; an interrupted
+            // request must never leave a permanent "waiting" message.
+            const token = beginModelRequest(
+                'LOCAL MODEL — loading',
+                'Asking the installed loopback model. On this host a cold reply can take several minutes; click Cancel request to stop it. The answer will be labelled LOCAL MODEL.'
+            );
             try {
                 reply = await sendChat({
                     host: config.host,
                     port: config.port,
                     model: config.model
-                }, message, topic);
+                }, message, topic, token);
+                if (token.aborted) { return null; }
             } catch (error) {
+                if (token.aborted) { return null; }
                 const fallback = offlineReply(message, topic);
                 fallback.label = 'LOCAL MODEL FALLBACK — offline answer (adapter unavailable: ' + error.message + ')';
                 reply = fallback;
+            } finally {
+                endModelRequest(token);
             }
         } else {
             reply = offlineReply(message, topic);
         }
     } finally {
-        if (currentPanel) {
-            currentPanel.webview.postMessage({ type: 'progress', active: false });
-        }
+        endModelRequest();
     }
 
     const quoted = quotePrefix(message);
@@ -743,7 +801,7 @@ async function answerMessage(message, topic) {
     if (currentPanel) {
         // The assistant message is already in history; the webview only needs
         // the continuation state from this message.
-        currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
+        postToPanel({ type: 'reply', persisted: true, reply });
     }
     return reply;
 }
@@ -785,7 +843,7 @@ async function appendContinuation(text, label, hints) {
 
 function postClearContinue() {
     if (currentPanel) {
-        currentPanel.webview.postMessage({ type: 'clearContinue' });
+        postToPanel({ type: 'clearContinue' });
     }
 }
 
@@ -813,7 +871,7 @@ async function continueAnswer() {
         continueCount = 0;
         postClearContinue();
         if (currentPanel) {
-            currentPanel.webview.postMessage({
+            postToPanel({
                 type: 'notice',
                 answer: 'Continue stopped after ' + MAX_CONTINUES + ' steps. Ask a new question to reset; no text was added.',
                 label: 'LOCAL MODEL — continuation limit',
@@ -824,37 +882,34 @@ async function continueAnswer() {
     }
     const previousAnswer = String(continuation.answer || '').trim();
     let reply;
+    const token = beginModelRequest(
+        'LOCAL MODEL — continuing',
+        'Continuing from the previous AI reply (quoted) with the installed loopback model. This host can take several minutes per step; click Cancel request to stop it.'
+    );
     try {
-        if (currentPanel) {
-            currentPanel.webview.postMessage({
-                type: 'progress',
-                active: true,
-                answer: 'Continuing from the previous AI reply (quoted) with the installed loopback model. This host can take several minutes per step.',
-                label: 'LOCAL MODEL — continuing'
-            });
-        }
         try {
             reply = await continueChat(
                 { host: config.host, port: config.port, model: config.model },
                 continuation.context,
                 continuation.topic,
-                continuation.answer
+                continuation.answer,
+                token
             );
+            if (token.aborted) { return null; }
         } catch (error) {
+            if (token.aborted) { return null; }
             reply = offlineReply('continue the previous answer', continuation.topic);
             reply.label = 'LOCAL MODEL FALLBACK — continuation unavailable (adapter unavailable: ' + error.message + ')';
         }
     } finally {
-        if (currentPanel) {
-            currentPanel.webview.postMessage({ type: 'progress', active: false });
-        }
+        endModelRequest(token);
     }
     if (reply.repeated) {
         continuation = null;
         continueCount = 0;
         postClearContinue();
         if (currentPanel) {
-            currentPanel.webview.postMessage({
+            postToPanel({
                 type: 'notice',
                 answer: 'Continue stopped: the local model repeated the previous answer, so no text was added. Try again or ask a new question.',
                 label: 'LOCAL MODEL — continuation unavailable',
@@ -885,7 +940,7 @@ async function continueAnswer() {
     }
     await appendMessage('assistant', reply.answer, reply.label, reply.hints || []);
     if (currentPanel) {
-        currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
+        postToPanel({ type: 'reply', persisted: true, reply });
     }
     return reply;
 }
@@ -906,7 +961,7 @@ async function getHints() {
     });
     await vscode.window.showTextDocument(document, vscode.ViewColumn.Beside);
     if (currentPanel) {
-        currentPanel.webview.postMessage({
+        postToPanel({
             type: 'notice',
             answer: HINTS_LABEL + ' opened in an untitled document. It shows a local template for Goal, Environment, Preference, and Constraints. Nothing was written to disk.',
             label: HINTS_LABEL,
@@ -927,7 +982,7 @@ async function exportChat(id) {
     });
     await vscode.window.showTextDocument(document, vscode.ViewColumn.Beside);
     if (currentPanel) {
-        currentPanel.webview.postMessage({
+        postToPanel({
             type: 'notice',
             answer: CHAT_EXPORT_LABEL + ' opened in an untitled document. It is a copy of locally stored chat text, not model output; nothing was written to disk.',
             label: CHAT_EXPORT_LABEL,
@@ -955,7 +1010,7 @@ async function topicMessage(topic) {
     };
     await appendMessage('assistant', reply.answer, reply.label, reply.hints);
     if (currentPanel) {
-        currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
+        postToPanel({ type: 'reply', persisted: true, reply });
     }
     return reply;
 }
@@ -973,29 +1028,25 @@ async function explainMessage(text) {
     let reply;
     if (config.enabled) {
         await appendMessage('user', 'Explain in detail:\n' + input.slice(0, 2000), '', []);
-        if (currentPanel) {
-            currentPanel.webview.postMessage({
-                type: 'progress',
-                active: true,
-                answer: 'Asking the installed loopback model (' + config.model + ') for a long, detailed explanation. On this host this can take several minutes; the answer will be labelled LOCAL MODEL.',
-                label: 'LOCAL MODEL — detailed explanation'
-            });
-        }
+        const token = beginModelRequest(
+            'LOCAL MODEL — detailed explanation',
+            'Asking the installed loopback model (' + config.model + ') for a long, detailed explanation. On this host this can take several minutes; click Cancel request to stop it.'
+        );
         try {
             reply = await sendExplain({
                 host: config.host,
                 port: config.port,
                 model: config.model,
                 explainPredict: config.explainPredict
-            }, input);
+            }, input, token);
+            if (token.aborted) { return null; }
         } catch (error) {
+            if (token.aborted) { return null; }
             const fallback = developerExplain(input);
             fallback.label = 'LOCAL MODEL FALLBACK — offline explanation (adapter unavailable: ' + error.message + ')';
             reply = fallback;
         } finally {
-            if (currentPanel) {
-                currentPanel.webview.postMessage({ type: 'progress', active: false });
-            }
+            endModelRequest(token);
         }
     } else {
         reply = developerExplain(input);
@@ -1026,7 +1077,7 @@ async function explainMessage(text) {
     }
     await appendMessage('assistant', reply.answer, reply.label, reply.hints);
     if (currentPanel) {
-        currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
+        postToPanel({ type: 'reply', persisted: true, reply });
     }
     return reply;
 }
@@ -1046,29 +1097,25 @@ async function codeContinueMessage(text) {
     let reply;
     if (config.enabled) {
         await appendMessage('user', 'Continue the code:\n' + input.slice(0, 2000), '', []);
-        if (currentPanel) {
-            currentPanel.webview.postMessage({
-                type: 'progress',
-                active: true,
-                answer: 'Asking the installed loopback model (' + config.model + ') to continue the code. This can take several minutes on this host; the answer will be labelled LOCAL MODEL.',
-                label: 'LOCAL MODEL — code continuation'
-            });
-        }
+        const token = beginModelRequest(
+            'LOCAL MODEL — code continuation',
+            'Asking the installed loopback model (' + config.model + ') to continue the code. This can take several minutes on this host; click Cancel request to stop it.'
+        );
         try {
             reply = await sendCodeContinue({
                 host: config.host,
                 port: config.port,
                 model: config.model,
                 explainPredict: config.explainPredict
-            }, input);
+            }, input, token);
+            if (token.aborted) { return null; }
         } catch (error) {
+            if (token.aborted) { return null; }
             const fallback = offlineCodeContinue(input);
             fallback.label = 'LOCAL MODEL FALLBACK — offline code scaffold (adapter unavailable: ' + error.message + ')';
             reply = fallback;
         } finally {
-            if (currentPanel) {
-                currentPanel.webview.postMessage({ type: 'progress', active: false });
-            }
+            endModelRequest(token);
         }
     } else {
         reply = offlineCodeContinue(input);
@@ -1094,7 +1141,7 @@ async function codeContinueMessage(text) {
     }
     await appendMessage('assistant', reply.answer, reply.label, reply.hints);
     if (currentPanel) {
-        currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
+        postToPanel({ type: 'reply', persisted: true, reply });
     }
     return reply;
 }
@@ -1123,12 +1170,17 @@ function openPanel(context) {
         }
     );
     currentPanel = panel;
+    webviewReady = false;
+    pendingWebviewMessages = [];
     panel.webview.html = renderChatHtml(
         cachedState, panel.webview.cspSource, historyView(), ensureEasyRead(context)
     );
     panel.onDidDispose(() => {
         if (currentPanel === panel) {
             currentPanel = null;
+            webviewReady = false;
+            pendingWebviewMessages = [];
+            cancelModelRequest(false);
             // No point retaining context for a panel that is gone.
             continuation = null;
             continueCount = 0;
@@ -1139,7 +1191,16 @@ function openPanel(context) {
     });
     panel.webview.onDidReceiveMessage(async (message) => {
         if (!message) { return; }
-        if (message.type === 'openChat') {
+        if (message.type === 'ready') {
+            if (currentPanel !== panel) { return; }
+            webviewReady = true;
+            const queued = pendingWebviewMessages.splice(0);
+            for (const queuedMessage of queued) {
+                panel.webview.postMessage(queuedMessage);
+            }
+        } else if (message.type === 'cancelRequest') {
+            cancelModelRequest(true);
+        } else if (message.type === 'openChat') {
             openPanel(context);
         } else if (message.type === 'reloadWindow') {
             await vscode.commands.executeCommand('workbench.action.reloadWindow');
@@ -1196,6 +1257,12 @@ function openPanel(context) {
     return panel;
 }
 
+// Reads only the current editor selection; never opens or writes a file.
+function activeSelection() {
+    const editor = vscode.window.activeTextEditor;
+    return editor ? String(editor.document.getText(editor.selection) || '').trim() : '';
+}
+
 function activate(context) {
     extensionContext = context;
     ensureHistory(context);
@@ -1207,7 +1274,7 @@ function activate(context) {
         vscode.commands.registerCommand('aiChat.continueCode', () => {
             openPanel(context);
             if (currentPanel) {
-                currentPanel.webview.postMessage({
+                postToPanel({
                     type: 'notice',
                     answer: 'Type a code comment in the composer (any language), for example: // php code echo hello word with reverse engineering   or   # python code function connect to database (example). Then click "Continue code".',
                     label: 'CODE CONTINUATION — ready',
@@ -1216,23 +1283,52 @@ function activate(context) {
             }
         }),
         vscode.commands.registerCommand('aiChat.askSelection', async () => {
-            const editor = vscode.window.activeTextEditor;
-            const selected = editor ? String(editor.document.getText(editor.selection) || '').trim() : '';
+            const selected = activeSelection();
             openPanel(context);
-            if (currentPanel) {
-                currentPanel.webview.postMessage({
-                    type: 'prefill',
-                    text: selected,
-                    label: 'SELECTION — ready to ask'
-                });
-            }
+            postToPanel({
+                type: 'prefill',
+                text: selected,
+                label: 'SELECTION — ready to ask'
+            });
             return selected;
+        }),
+        vscode.commands.registerCommand('aiChat.explainSelection', async () => {
+            const selected = activeSelection();
+            openPanel(context);
+            if (!selected) {
+                postToPanel({
+                    type: 'notice',
+                    answer: 'Select code or text in an editor first, then right-click → Explain selection in Chat AI Assistant.',
+                    label: 'SELECTION — empty',
+                    hints: []
+                });
+                return null;
+            }
+            postToPanel({ type: 'prefill', text: selected });
+            return explainMessage(selected);
+        }),
+        vscode.commands.registerCommand('aiChat.continueCodeSelection', async () => {
+            const selected = activeSelection();
+            openPanel(context);
+            if (!selected) {
+                postToPanel({
+                    type: 'notice',
+                    answer: 'Select a code comment or request first, then right-click → Continue code selection in Chat AI Assistant.',
+                    label: 'SELECTION — empty',
+                    hints: []
+                });
+                return null;
+            }
+            postToPanel({ type: 'prefill', text: selected });
+            return codeContinueMessage(selected);
         }),
         vscode.commands.registerCommand('aichat.open', () => openPanel(context)),
         vscode.commands.registerCommand('aichat.getHints', () => getHints()),
         vscode.commands.registerCommand('aichat.autoConfig', () => autoConfigure()),
         vscode.commands.registerCommand('aichat.continueCode', () => vscode.commands.executeCommand('aiChat.continueCode')),
         vscode.commands.registerCommand('aichat.askSelection', () => vscode.commands.executeCommand('aiChat.askSelection')),
+        vscode.commands.registerCommand('aichat.explainSelection', () => vscode.commands.executeCommand('aiChat.explainSelection')),
+        vscode.commands.registerCommand('aichat.continueCodeSelection', () => vscode.commands.executeCommand('aiChat.continueCodeSelection')),
         vscode.commands.registerCommand('aiChat.reloadWindow', () =>
             vscode.commands.executeCommand('workbench.action.reloadWindow')),
         vscode.commands.registerCommand('aichat.reloadWindow', () =>
@@ -1255,7 +1351,10 @@ function activate(context) {
 }
 
 function deactivate() {
+    cancelModelRequest(false);
     currentPanel = null;
+    webviewReady = false;
+    pendingWebviewMessages = [];
     continuation = null;
     continueCount = 0;
     // A later activation reloads history and readability from globalState.
@@ -1270,6 +1369,7 @@ module.exports = {
     answerMessage,
     continueAnswer,
     cancelContinue,
+    cancelModelRequest,
     setModelEnabled,
     setAdapterModel,
     MODEL_OPTIONS,

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.17
+
+- Added two more editor right-click selection actions: **Explain selection in
+  Chat AI Assistant** and **Continue code selection in Chat AI Assistant**
+  (alongside **Ask in Chat AI Assistant**). They pre-fill the composer and run
+  the matching mode on the selected text.
+- Added **Cancel request** to the in-flight model progress bar. It destroys the
+  active loopback HTTP request immediately, shows elapsed time, disables other
+  model buttons while busy, and posts a labelled `LOCAL MODEL — cancelled`
+  notice without adding a fallback or partial reply. Switching/deleting/clearing
+  chats or disabling the model also aborts an active request.
+- Added a **Copy code** button on assistant messages containing a fenced code
+  block; copies the first code block to the clipboard only (no file edits).
+
 ## 0.1.16
 
 - Added editor context-menu command **Ask in Chat AI Assistant** (right-click

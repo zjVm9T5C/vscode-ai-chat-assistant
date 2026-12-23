@@ -167,6 +167,18 @@ Constraints hints to a request.
   credentials). With the model enabled it returns
   `LOCAL MODEL — code continuation (<model>)`; with the model off/unavailable
   it returns a labelled offline code scaffold.
+- **Selection actions:** right-click selected code/text in an editor for
+  **Ask in Chat AI Assistant** (pre-fills composer), **Explain selection in Chat
+  AI Assistant** (runs Explain on the selection), and **Continue code selection
+  in Chat AI Assistant** (runs Continue code on the selection).
+- **Cancel request:** while the installed model is being asked, the progress bar
+  shows elapsed seconds and a **Cancel request** button. Cancelling destroys the
+  loopback HTTP request and adds no fallback or partial reply
+  (`LOCAL MODEL — cancelled`). Composer/model buttons are disabled while a
+  request is in flight; switching, clearing or deleting a chat, changing the
+  selected model, or disabling the model also aborts the active request.
+- **Copy code:** assistant messages with a fenced code block get a **Copy code**
+  button that copies the first code block to the clipboard; it never edits files.
 - The settings (`aiChat.adapter.enabled`, `aiChat.adapter.model`,
   `aiChat.adapter.explainTokens`) can also be changed directly in VS Code
   settings; the header controls are shortcuts for the same explicit opt-in.

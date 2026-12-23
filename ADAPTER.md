@@ -36,13 +36,22 @@ It uses the same loopback endpoint and model as
   falls back to labelled offline developer notes.
 - Code continuation: `sendCodeContinue()` takes the user's free-form comment
   or request (any programming language/comment style), applies `/api/tags`
-  pre-flight, and sends a bounded code prompt (`num_ctx: 1024`, same
-  per-model/override token budget, `temperature: 0`, `keep_alive: 30m`). The
-  reply is labelled `LOCAL MODEL — code continuation (<model>)`; failures fall
-  back to a labelled offline code scaffold. The prompt tells the model not to
-  invent real credentials and to use placeholders for connection examples.
+  pre-flight, and sends a bounded code prompt (`num_ctx: 512`, input up to
+  2400 characters, same per-model/override token budget, `temperature: 0`,
+  `keep_alive: 30m`). The reply is labelled
+  `LOCAL MODEL — code continuation (<model>)`; failures fall back to a labelled
+  offline code scaffold. The prompt tells the model not to invent real
+  credentials and to use placeholders for connection examples.
 - Timeout: 900000 ms. Maximum response body: 256 KiB. Answer truncated to
   4000 characters.
+- Cancellation: each user-triggered model request gets a cancel token from
+  `createCancelToken()`. **Cancel request** in the progress bar destroys the
+  active loopback HTTP socket and marks the token aborted, so `/api/tags` or
+  `/api/generate` errors resolve as `local model request cancelled` and the
+  extension adds no fallback or partial reply (`LOCAL MODEL — cancelled`).
+  Only one model request is active at a time; switching, clearing or deleting a
+  chat, changing the model, disabling the adapter or closing the panel also
+  aborts the active request so stale results cannot land in another chat.
 - No authorization header is sent. No file, environment variable, credential,
   Pulumi state or cluster state is read.
 - A reply is wrapped as `ai-chat-reply/v1` with `source: local-ollama` and a
