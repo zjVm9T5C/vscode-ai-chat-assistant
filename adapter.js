@@ -42,8 +42,10 @@ const FALLBACK_EXPLAIN_PREDICT = 96;
 const MAX_EXPLAIN_PREDICT = 384;
 const EXPLAIN_NUM_CTX = 1024;
 const EXPLAIN_INPUT_MAX = 4000;
-const CODE_NUM_CTX = 1024;
-const CODE_INPUT_MAX = 4000;
+// Code continuation uses the smaller chat-sized context to load faster on this
+// CPU-only host. Detailed explanations use EXPLAIN_NUM_CTX.
+const CODE_NUM_CTX = 512;
+const CODE_INPUT_MAX = 2400;
 
 function isLoopback(host) {
     return typeof host === 'string' && ALLOWED_HOSTS.has(host.trim().toLowerCase());
@@ -361,16 +363,13 @@ async function sendExplain(options, text) {
 // model is asked to respect the user's comment style and not invent secrets.
 function buildCodePrompt(text) {
     return [
-        'You are a careful coding assistant. The user gives a comment or request in any programming language.',
-        'Continue or implement the code that follows from the input.',
-        'Rules: keep the code complete and practical; preserve the language/comment style from the input;',
-        'do not invent real credentials, API keys, passwords, or private hosts;',
-        'use placeholders like DB_HOST/DB_USER/DB_PASS when a connection is requested;',
-        'if the request is reverse engineering or explanation, give safe, legal, high-level steps;',
-        'include a short comment explaining what the code does.',
-        'INPUT:',
+        'Continue this code request in the requested programming language.',
+        'Return code only plus brief comments. No real credentials/keys/hosts;',
+        'use placeholders like DB_HOST/DB_USER/DB_PASS for DB examples.',
+        'If reverse engineering is requested, give safe legal high-level steps only.',
+        'REQUEST:',
         String(text || '').slice(0, CODE_INPUT_MAX),
-        'CODE ANSWER:'
+        'CODE:'
     ].join('\n');
 }
 
