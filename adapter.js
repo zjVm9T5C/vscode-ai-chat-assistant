@@ -42,6 +42,8 @@ const FALLBACK_EXPLAIN_PREDICT = 96;
 const MAX_EXPLAIN_PREDICT = 384;
 const EXPLAIN_NUM_CTX = 1024;
 const EXPLAIN_INPUT_MAX = 4000;
+const CODE_NUM_CTX = 1024;
+const CODE_INPUT_MAX = 4000;
 
 function isLoopback(host) {
     return typeof host === 'string' && ALLOWED_HOSTS.has(host.trim().toLowerCase());
@@ -354,6 +356,68 @@ async function sendExplain(options, text) {
     });
 }
 
+// Build a code-continuation prompt from free-form user input (a comment,
+// pseudocode, or a code fragment). Works for every programming language; the
+// model is asked to respect the user's comment style and not invent secrets.
+function buildCodePrompt(text) {
+    return [
+        'You are a careful coding assistant. The user gives a comment or request in any programming language.',
+        'Continue or implement the code that follows from the input.',
+        'Rules: keep the code complete and practical; preserve the language/comment style from the input;',
+        'do not invent real credentials, API keys, passwords, or private hosts;',
+        'use placeholders like DB_HOST/DB_USER/DB_PASS when a connection is requested;',
+        'if the request is reverse engineering or explanation, give safe, legal, high-level steps;',
+        'include a short comment explaining what the code does.',
+        'INPUT:',
+        String(text || '').slice(0, CODE_INPUT_MAX),
+        'CODE ANSWER:'
+    ].join('\n');
+}
+
+async function sendCodeContinue(options, text) {
+    const checked = checkOptions(options);
+    const input = String(text || '').trim();
+    if (!input) { throw new Error('nothing to continue'); }
+    await ensureModelInstalled(checked);
+    const prompt = buildCodePrompt(input);
+    if (Buffer.byteLength(prompt, 'utf8') > MAX_PROMPT_BYTES) {
+        throw new Error('code input exceeded size limit');
+    }
+
+    const result = await postJson(checked, '/api/generate', {
+        model: checked.model,
+        prompt,
+        stream: false,
+        keep_alive: '30m',
+        options: {
+            temperature: 0,
+            num_predict: checked.explainPredict,
+            num_ctx: CODE_NUM_CTX
+        }
+    });
+
+    if (typeof result.response !== 'string' || result.response.trim().length === 0) {
+        throw new Error('local model returned an empty code answer');
+    }
+    const truncated = result.done_reason === 'length'
+        || (Number.isFinite(result.eval_count) && result.eval_count >= checked.explainPredict);
+    return validateReply({
+        schema: REPLY_SCHEMA,
+        source: 'local-ollama',
+        label: 'LOCAL MODEL — code continuation (' + checked.model + ')',
+        offlineLabel: OFFLINE_LABEL,
+        topic: 'code',
+        answer: result.response.trim().slice(0, MAX_ANSWER_CHARS),
+        hints: [' LOCAL MODEL OUTPUT — verify code before running; no real credentials were provided.'],
+        truncated,
+        context: truncated && Array.isArray(result.context)
+            ? result.context.slice(-CODE_NUM_CTX) : [],
+        code: true,
+        codeInputChars: input.length,
+        modelInput: prompt
+    });
+}
+
 // Repetition checks for continued answers. The small deterministic model can
 // fall into a numbered-list loop where only the number changes ("3. Use a CDN",
 // "4. Use a CDN"). Comparing whole answers or just their starts misses that, so
@@ -466,6 +530,7 @@ module.exports = {
     warmModel,
     sendChat,
     sendExplain,
+    sendCodeContinue,
     continueChat,
     continuationState,
     detectRepetition

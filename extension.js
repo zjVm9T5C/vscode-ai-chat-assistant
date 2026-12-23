@@ -6,10 +6,11 @@ const {
     chatDocumentText, HINTS_LABEL, CHAT_EXPORT_LABEL, TOPICS, TOPIC_LABEL, REPLY_SCHEMA
 } = require('./chat-data');
 const {
-    sendChat, sendExplain, continueChat, warmModel, DEFAULT_MODEL,
+    sendChat, sendExplain, sendCodeContinue, continueChat, warmModel, DEFAULT_MODEL,
     MAX_EXPLAIN_PREDICT, normalizeModelName
 } = require('./adapter');
 const { renderChatHtml } = require('./chat');
+const { offlineCodeContinue } = require('./code-detect');
 const {
     FEATURE_IDS,
     normalizeFeatureFlags,
@@ -1027,6 +1028,74 @@ async function explainMessage(text) {
     return reply;
 }
 
+// "Continue the code" button: the user can type a comment like
+//   // php code echo hello word with reverse engnier
+//   # php code function connect to database
+// or any other language/comment style. With the installed loopback model
+// enabled, the input is sent as a bounded prompt and the model returns code.
+// Otherwise a labelled offline scaffold is shown. No secrets, no files.
+async function codeContinueMessage(text) {
+    if (activeIsLocked()) { postLockedNotice(); return null; }
+    const input = String(text == null ? '' : text).trim();
+    if (!input) { return null; }
+    cancelContinue();
+    const config = adapterOptions();
+    let reply;
+    if (config.enabled) {
+        await appendMessage('user', 'Continue the code:\n' + input.slice(0, 2000), '', []);
+        if (currentPanel) {
+            currentPanel.webview.postMessage({
+                type: 'progress',
+                active: true,
+                answer: 'Asking the installed loopback model (' + config.model + ') to continue the code. This can take several minutes on this host; the answer will be labelled LOCAL MODEL.',
+                label: 'LOCAL MODEL — code continuation'
+            });
+        }
+        try {
+            reply = await sendCodeContinue({
+                host: config.host,
+                port: config.port,
+                model: config.model,
+                explainPredict: config.explainPredict
+            }, input);
+        } catch (error) {
+            const fallback = offlineCodeContinue(input);
+            fallback.label = 'LOCAL MODEL FALLBACK — offline code scaffold (adapter unavailable: ' + error.message + ')';
+            reply = fallback;
+        } finally {
+            if (currentPanel) {
+                currentPanel.webview.postMessage({ type: 'progress', active: false });
+            }
+        }
+    } else {
+        reply = offlineCodeContinue(input);
+    }
+    if (!reply) { return null; }
+    const quoted = quotePrefix(input);
+    if (quoted) {
+        reply.answer = quoted + String(reply.answer || '');
+    }
+    if (reply.source === 'local-ollama' && reply.truncated
+        && Array.isArray(reply.context) && reply.context.length > 0) {
+        const state = ensureHistory();
+        continueCount = 0;
+        continuation = {
+            context: reply.context.slice(),
+            topic: 'code',
+            chatId: state.activeId,
+            answer: reply.answer
+        };
+        reply.continueAvailable = true;
+    } else {
+        if (!reply.continueAvailable) { postClearContinue(); }
+    }
+    await appendMessage('assistant', reply.answer, reply.label, reply.hints);
+    if (currentPanel) {
+        currentPanel.webview.postMessage({ type: 'reply', persisted: true, reply });
+    }
+    return reply;
+}
+
 function openPanel(context) {
     if (context) { extensionContext = context; }
     if (currentPanel) {
@@ -1077,6 +1146,8 @@ function openPanel(context) {
             await topicMessage(message.topic);
         } else if (message.type === 'explain') {
             await explainMessage(message.text);
+        } else if (message.type === 'continueCode') {
+            await codeContinueMessage(message.text);
         } else if (message.type === 'getHints') {
             await getHints();
         } else if (message.type === 'autoConfig') {
@@ -1130,9 +1201,21 @@ function activate(context) {
         vscode.commands.registerCommand('aiChat.open', () => openPanel(context)),
         vscode.commands.registerCommand('aiChat.getHints', () => getHints()),
         vscode.commands.registerCommand('aiChat.autoConfig', () => autoConfigure()),
+        vscode.commands.registerCommand('aiChat.continueCode', () => {
+            openPanel(context);
+            if (currentPanel) {
+                currentPanel.webview.postMessage({
+                    type: 'notice',
+                    answer: 'Type a code comment in the composer (any language), for example: // php code echo hello word with reverse engineering   or   # python code function connect to database (example). Then click "Continue code".',
+                    label: 'CODE CONTINUATION — ready',
+                    hints: []
+                });
+            }
+        }),
         vscode.commands.registerCommand('aichat.open', () => openPanel(context)),
         vscode.commands.registerCommand('aichat.getHints', () => getHints()),
         vscode.commands.registerCommand('aichat.autoConfig', () => autoConfigure()),
+        vscode.commands.registerCommand('aichat.continueCode', () => vscode.commands.executeCommand('aiChat.continueCode')),
         vscode.commands.registerCommand('aiChat.reloadWindow', () =>
             vscode.commands.executeCommand('workbench.action.reloadWindow')),
         vscode.commands.registerCommand('aichat.reloadWindow', () =>
@@ -1182,6 +1265,7 @@ module.exports = {
     sampleState,
     topicMessage,
     explainMessage,
+    codeContinueMessage,
     historySnapshot: historyView,
     newChat,
     selectChat,

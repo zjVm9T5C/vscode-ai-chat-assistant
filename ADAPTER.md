@@ -34,6 +34,13 @@ It uses the same loopback endpoint and model as
   **Continue this paragraph** to extend the explanation. The reply is labelled
   `LOCAL MODEL — detailed explanation (<model>)`; on failure the extension
   falls back to labelled offline developer notes.
+- Code continuation: `sendCodeContinue()` takes the user's free-form comment
+  or request (any programming language/comment style), applies `/api/tags`
+  pre-flight, and sends a bounded code prompt (`num_ctx: 1024`, same
+  per-model/override token budget, `temperature: 0`, `keep_alive: 30m`). The
+  reply is labelled `LOCAL MODEL — code continuation (<model>)`; failures fall
+  back to a labelled offline code scaffold. The prompt tells the model not to
+  invent real credentials and to use placeholders for connection examples.
 - Timeout: 900000 ms. Maximum response body: 256 KiB. Answer truncated to
   4000 characters.
 - No authorization header is sent. No file, environment variable, credential,

@@ -2,7 +2,7 @@
   "name": "ai-chat-assistant",
   "displayName": "AI Chat Assistant (Local / Offline)",
   "description": "Local chat with clearly-labelled offline answers about Kubernetes state and programming languages, plus a Get Hints guide for adding Goal/Environment/Preference/Constraints context. JSON-driven feature auto-config; optional loopback-only adapter; no tokens.",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -29,7 +29,9 @@
     "onCommand:aichat.getHints",
     "onCommand:aichat.autoConfig",
     "onCommand:aiChat.reloadWindow",
-    "onCommand:aichat.reloadWindow"
+    "onCommand:aichat.reloadWindow",
+    "onCommand:aiChat.continueCode",
+    "onCommand:aichat.continueCode"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -73,6 +75,14 @@
         "command": "aichat.reloadWindow",
         "title": "Reload AI Chat Assistant Window (lowercase alias)",
         "category": "AI Chat"
+      },
+      {
+        "command": "aiChat.continueCode",
+        "title": "AI Chat: Continue Code from Comment"
+      },
+      {
+        "command": "aichat.continueCode",
+        "title": "AI Chat: Continue Code from Comment (alias)"
       }
     ],
     "configuration": {
@@ -128,7 +138,12 @@
         "aiChat.autoConfig.profile": {
           "type": "string",
           "default": "safe",
-          "enum": ["safe", "ops", "study", "minimal"],
+          "enum": [
+            "safe",
+            "ops",
+            "study",
+            "minimal"
+          ],
           "description": "Preset used by auto config before aiChat.autoConfig.features overrides are applied."
         },
         "aiChat.autoConfig.features": {
@@ -136,25 +151,73 @@
           "default": {},
           "additionalProperties": false,
           "properties": {
-            "hints": { "type": "boolean" },
-            "quote": { "type": "boolean" },
-            "explain": { "type": "boolean" },
-            "slides": { "type": "boolean" },
-            "history": { "type": "boolean" },
-            "localModel": { "type": "boolean" },
-            "easyRead": { "type": "boolean" },
-            "context": { "type": "boolean" }
+            "hints": {
+              "type": "boolean"
+            },
+            "quote": {
+              "type": "boolean"
+            },
+            "explain": {
+              "type": "boolean"
+            },
+            "slides": {
+              "type": "boolean"
+            },
+            "history": {
+              "type": "boolean"
+            },
+            "localModel": {
+              "type": "boolean"
+            },
+            "easyRead": {
+              "type": "boolean"
+            },
+            "context": {
+              "type": "boolean"
+            }
           },
           "description": "Feature overrides for auto config. Unknown keys are ignored."
         },
-        "aiChat.features.hints": { "type": "boolean", "default": true, "description": "Show the Get Hints button." },
-        "aiChat.features.quote": { "type": "boolean", "default": true, "description": "Quote the user's message in AI replies and show Quote buttons on chat messages." },
-        "aiChat.features.explain": { "type": "boolean", "default": true, "description": "Show the Explain button." },
-        "aiChat.features.slides": { "type": "boolean", "default": true, "description": "Show the Make slide button." },
-        "aiChat.features.history": { "type": "boolean", "default": true, "description": "Show the chat history sidebar." },
-        "aiChat.features.localModel": { "type": "boolean", "default": true, "description": "Show the installed-model toggle and continuation controls. Does not enable the adapter." },
-        "aiChat.features.easyRead": { "type": "boolean", "default": true, "description": "Show the Easy read button." },
-        "aiChat.features.context": { "type": "boolean", "default": true, "description": "Show the labelled sample context section." }
+        "aiChat.features.hints": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Get Hints button."
+        },
+        "aiChat.features.quote": {
+          "type": "boolean",
+          "default": true,
+          "description": "Quote the user's message in AI replies and show Quote buttons on chat messages."
+        },
+        "aiChat.features.explain": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Explain button."
+        },
+        "aiChat.features.slides": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Make slide button."
+        },
+        "aiChat.features.history": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the chat history sidebar."
+        },
+        "aiChat.features.localModel": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the installed-model toggle and continuation controls. Does not enable the adapter."
+        },
+        "aiChat.features.easyRead": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the Easy read button."
+        },
+        "aiChat.features.context": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show the labelled sample context section."
+        }
       }
     }
   }

@@ -813,6 +813,13 @@ const SCRIPT = `
     setContinue(false);
     post('explain', { text: text });
   });
+  document.getElementById('continueCode').addEventListener('click', function () {
+    if (activeLocked) { return; }
+    var text = document.getElementById('prompt').value.trim();
+    if (!text) { return; }
+    setContinue(false);
+    post('continueCode', { text: text });
+  });
   document.getElementById('modelToggle').addEventListener('click', function () {
     post('toggleModel', { enabled: !modelActive });
   });
@@ -1008,11 +1015,12 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '</div>',
         '<div id="lockedBar" class="locked-bar" role="status"><span class="note">🔒 This conversation is locked. New messages are disabled; unlock to resume.</span><button id="unlockHere" class="secondary">Unlock conversation</button></div>',
         '<div class="composer">',
-        '<textarea id="prompt" placeholder="Ask about Kubernetes state, TypeScript, Python, algorithms, frameworks…"></textarea>',
+        '<textarea id="prompt" placeholder="Ask a question, or type a code comment like: // php code echo hello word with reverse engnier  |  # python code function connect to database"></textarea>',
         '<button id="send">Send</button>',
         '<button id="hints" class="secondary" title="Open a local guide for adding Goal/Environment/Preference/Constraints hints">Get Hints</button>',
         '<button id="autoConfig" class="secondary" title="Apply aiChat.autoConfig settings from VS Code JSON">Auto config</button>',
         '<button id="explain" class="secondary" title="Send the pasted code or error to the installed model for a long explanation when enabled; offline notes otherwise">Explain</button>',
+        '<button id="continueCode" class="secondary" title="Continue code from your comment in any programming language. Examples: // php code echo hello world  or  # php code function connect to database. Uses installed model when enabled, otherwise shows a labelled offline scaffold.">Continue code</button>',
         '<button id="makeSlide" class="secondary" title="Slide this chat out from the left">Make slide</button>',
         '<button id="lockChat" class="secondary" aria-pressed="false" title="Lock this conversation (read only)">Lock chat</button>',
         '<button id="clear" class="secondary">Clear</button>',

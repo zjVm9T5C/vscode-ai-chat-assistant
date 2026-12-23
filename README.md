@@ -160,6 +160,13 @@ Constraints hints to a request.
   `aiChat.adapter.explainTokens`, 32–384, or `0` for automatic). A truncated
   explanation can be extended with **Continue this paragraph**. With the model
   off, or if it fails, Explain stays on deterministic labelled offline notes.
+- The **Continue code** button takes the text in the composer as a code
+  comment/request in **any programming language** and continues it. Examples:
+  `// php code echo hello word with reverse engnier` or
+  `# php code function connect to database` (use placeholders, never real
+  credentials). With the model enabled it returns
+  `LOCAL MODEL — code continuation (<model>)`; with the model off/unavailable
+  it returns a labelled offline code scaffold.
 - The settings (`aiChat.adapter.enabled`, `aiChat.adapter.model`,
   `aiChat.adapter.explainTokens`) can also be changed directly in VS Code
   settings; the header controls are shortcuts for the same explicit opt-in.

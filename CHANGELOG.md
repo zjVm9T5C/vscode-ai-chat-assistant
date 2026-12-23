@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.13
+
+- Added **Continue code** button/command. Type a comment in any programming
+  language (for example `// php code echo hello word with reverse engnier` or
+  `# php code function connect to database`) and press **Continue code**.
+- When the installed loopback model is enabled, the comment is sent as bounded
+  model input (`/api/tags` pre-flight, no download, loopback-only) and the
+  answer is labelled `LOCAL MODEL — code continuation (<model>)`.
+- When the model is disabled or unavailable, the extension returns a labelled
+  offline code scaffold (no model claim). Prompts instruct the model not to
+  invent real credentials and to use placeholders for DB examples.
+- Supports every programming language/comment style by free-form input; common
+  styles (`#`, `//`, `--`, `/* */`, `<!-- -->`, etc.) are detected.
+
 ## 0.1.12
 
 - Made the detailed Explain token budget automatic per model after a live 3B
