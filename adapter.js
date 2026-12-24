@@ -353,13 +353,22 @@ function describeFailure(error, model) {
             ? 'timed out (900s) generating — likely cold load under host load; check status or use 0.5B'
             : 'timed out (15s) checking installed model on loopback';
     }
-    if (message.includes('not installed')) { return message.slice(0, 120); }
+    if (message.includes('not installed')) {
+        return 'selected model is not installed; no download was attempted';
+    }
     const match = message.match(/HTTP (\d+)/);
     if (match) {
         return 'local Ollama returned HTTP ' + match[1]
             + ' (model may still be loading or busy under load)';
     }
-    return message.slice(0, 120);
+    // Never echo low-level error text: it may include host paths or credentials.
+    if (message.includes('empty answer')) { return 'local Ollama returned an empty answer'; }
+    if (message.includes('size limit')) { return 'local Ollama response exceeded the size limit'; }
+    if (message.includes('invalid local model response')) { return 'local Ollama returned invalid JSON'; }
+    if (message.includes('ECONNREFUSED') || message.includes('connection')) {
+        return 'loopback Ollama refused or closed the connection (check that Ollama is running)';
+    }
+    return 'local model request failed (check loopback readiness with Warm model or Diagnostics)';
 }
 
 // Load the already-installed model ahead of the first real question, so the

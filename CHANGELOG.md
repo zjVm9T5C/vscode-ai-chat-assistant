@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.20
+
+- **Code message UX:** fenced code blocks now render a language label
+  (`php`, `bash`, `text`, …) and a `SHELL — review / dry-run first (never
+  auto-run)` badge for shell snippets (tagged or heuristic `$ `/`sudo `/host
+  command prefixes). Assistant messages get a display-only **Wrap as code
+  block** / **Show formatted reply** toggle (does not change history or model
+  input).
+- **Config / diagnostics:** added a **Diagnostics** button and
+  `AI Chat: Show AI Chat Diagnostics` command (`aiChat.diagnostics` /
+  `aichat.diagnostics`) showing loopback readiness, sanitized last error, last
+  latency, effective settings/timeouts, feature flags and local history counts
+  — never credentials. `describeFailure()` no longer echoes arbitrary raw
+  error text, so failure reasons cannot leak host paths or secrets. Added
+  keybindings for the three editor selection commands (`Ctrl+Alt+Shift+A/E/C`)
+  and expanded Settings help for `explainTokens` and `adapter.model`.
+
 ## 0.1.19
 
 - **Last latency & faster-model hint:** records the last request duration and

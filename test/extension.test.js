@@ -284,3 +284,48 @@ test('readiness status, latency, timeout hint and explicit editor actions', asyn
         server.close();
     }
 });
+
+test('diagnostics report is local, sanitized and command-accessible', async () => {
+    const mock = makeMockVscode();
+    mock.settings['adapter.enabled'] = false;
+    const secret = 'ghp_abcdefghijklmnopqrstuvwxyz123456';
+    const realAdapter = require('../adapter.js');
+    const stub = Object.assign({}, realAdapter, {
+        sendChat: async () => { throw new Error('failure with ' + secret + ' /secret/path'); }
+    });
+    const ext = loadExtensionWithMock(mock, stub);
+    mock.globalState.data[ext.HISTORY_KEY] = {
+        activeId: 'c1',
+        chats: [{ id: 'c1', title: 'Test', messages: [{ role: 'user', text: secret }] }]
+    };
+    ext.activate({ subscriptions: [], globalState: mock.globalState });
+    ext.openPanel({ subscriptions: [], globalState: mock.globalState });
+    await mock.getPanel().webview.handler({ type: 'ready' });
+    try {
+        const clean = ext.diagnosticsSnapshot();
+        assert.equal(clean.schema, 'ai-chat-diagnostics/v1');
+        assert.equal(clean.enabled, false);
+        assert.equal(clean.lastError, 'none');
+        assert.equal(clean.lastLatency, 'none');
+        assert.match(clean.history, /chats \/ 1 messages/);
+        assert.equal(JSON.stringify(clean).includes(secret), false);
+
+        // A sanitized failure reason is recorded for diagnostics without raw text.
+        mock.settings['adapter.enabled'] = true;
+        const failed = await ext.answerMessage('hello', 'general');
+        assert.equal(failed.source, 'offline');
+        const afterFailure = ext.diagnosticsSnapshot();
+        assert.notEqual(afterFailure.lastError, 'none');
+        assert.equal(afterFailure.lastError.includes(secret), false);
+        assert.equal(afterFailure.lastError.includes('/secret/path'), false);
+        assert.match(afterFailure.lastLatency, /\(failed\)|\(timeout\)/);
+
+        const before = mock.posted.length;
+        await mock.registered['aiChat.diagnostics']();
+        const diag = mock.posted.slice(before).find((m) => m.type === 'diagnostics');
+        assert.ok(diag, 'aiChat.diagnostics command should post a diagnostics report');
+        assert.equal(diag.report.schema, 'ai-chat-diagnostics/v1');
+    } finally {
+        ext.deactivate();
+    }
+});

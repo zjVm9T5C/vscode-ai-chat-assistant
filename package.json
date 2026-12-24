@@ -2,7 +2,7 @@
   "name": "ai-chat-assistant",
   "displayName": "AI Chat Assistant (Local / Offline)",
   "description": "Local chat with clearly-labelled offline answers about Kubernetes state and programming languages, plus a Get Hints guide for adding Goal/Environment/Preference/Constraints context. JSON-driven feature auto-config; optional loopback-only adapter; no tokens.",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -37,7 +37,9 @@
     "onCommand:aiChat.explainSelection",
     "onCommand:aichat.explainSelection",
     "onCommand:aiChat.continueCodeSelection",
-    "onCommand:aichat.continueCodeSelection"
+    "onCommand:aichat.continueCodeSelection",
+    "onCommand:aiChat.diagnostics",
+    "onCommand:aichat.diagnostics"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -113,6 +115,16 @@
       {
         "command": "aichat.continueCodeSelection",
         "title": "Continue code selection in Chat AI Assistant (alias)"
+      },
+      {
+        "command": "aiChat.diagnostics",
+        "title": "Show AI Chat Diagnostics",
+        "category": "AI Chat"
+      },
+      {
+        "command": "aichat.diagnostics",
+        "title": "Show AI Chat Diagnostics (lowercase alias)",
+        "category": "AI Chat"
       }
     ],
     "configuration": {
@@ -146,14 +158,14 @@
             "0.5B — fast default on this CPU-only host",
             "3B — longer, more detailed answers; slower cold load and higher memory use"
           ],
-          "description": "Installed local Ollama model selected in the chat header picker. Must already exist in /api/tags; the extension never downloads a model."
+          "description": "Installed local Ollama model selected in the chat header picker. Must already exist in /api/tags; the extension never downloads a model. If a non-default model times out on this CPU-only host, the chat offers a one-click \"Use 0.5B instead\" hint that writes only this setting (never enables aiChat.adapter.enabled)."
         },
         "aiChat.adapter.explainTokens": {
           "type": "number",
           "default": 0,
           "minimum": 0,
           "maximum": 384,
-          "description": "Override for generated tokens in a detailed Explain answer. 0 = automatic per model (160 for 0.5B, 48 for 3B on this CPU-only host); set 32-384 for a custom length. Truncated explanations can be extended with Continue this paragraph."
+          "description": "Override for generated tokens in a detailed Explain answer. 0 = automatic per model (160 for 0.5B, 48 for 3B, 96 fallback); set 32-384 for a custom length. Truncated explanations can be extended with Continue. Model requests time out after 900 s (cold load/generation) and status checks after 15 s; see the chat Diagnostics button or AI Chat: Show AI Chat Diagnostics for last error, readiness and latency. No token or credential is read or sent."
         },
         "aiChat.autoConfig.enabled": {
           "type": "boolean",
@@ -268,6 +280,23 @@
           "group": "navigation@11"
         }
       ]
-    }
+    },
+    "keybindings": [
+      {
+        "command": "aiChat.askSelection",
+        "key": "ctrl+alt+shift+a",
+        "when": "editorTextFocus && editorHasSelection"
+      },
+      {
+        "command": "aiChat.explainSelection",
+        "key": "ctrl+alt+shift+e",
+        "when": "editorTextFocus && editorHasSelection"
+      },
+      {
+        "command": "aiChat.continueCodeSelection",
+        "key": "ctrl+alt+shift+c",
+        "when": "editorTextFocus && editorHasSelection"
+      }
+    ]
   }
 }

@@ -73,16 +73,21 @@ let webviewReady = false;
 let pendingWebviewMessages = [];
 // Last loopback /api/tags + /api/ps readiness snapshot (never credentials).
 let lastModelStatus = null;
+// Last sanitized model failure reason (describeFailure output only, never raw
+// error text, host paths or credentials). Cleared on successful model calls.
+let lastModelError = null;
 // In-memory only: last successful/failed request duration per model name.
 const modelLatency = Object.create(null);
 
 function recordModelLatency(model, startedAt, outcome) {
     if (!model || !Number.isFinite(startedAt)) { return; }
+    const state = String(outcome || 'ok').slice(0, 20);
     modelLatency[model] = {
         ms: Math.max(1, Date.now() - startedAt),
         at: nowIso(),
-        outcome: String(outcome || 'ok').slice(0, 20)
+        outcome: state
     };
+    if (state === 'ok') { lastModelError = null; }
 }
 
 // Bounded readiness check used by the header status line and after failures.
@@ -152,7 +157,70 @@ function statusHint() {
 function describeModelError(error, config) {
     const reason = describeFailure(error, config && config.model);
     const hint = statusHint();
-    return reason + (hint ? ' — ' + hint : '');
+    return (reason + (hint ? ' — ' + hint : '')).slice(0, 200);
+}
+
+function recordModelFailure(error, config, startedAt) {
+    recordModelLatency(config.model, startedAt,
+        String(error.message || '').includes('timeout') ? 'timeout' : 'failed');
+    lastModelError = describeModelError(error, config);
+    return lastModelError;
+}
+
+// Local, read-only diagnostics summary for the chat Diagnostics button and
+// aiChat.diagnostics command. Contains only settings, sanitized readiness/error
+// text, in-memory latency and local history counts — never credentials or paths.
+function diagnosticsSnapshot() {
+    const config = adapterOptions();
+    const status = lastModelStatus;
+    const latency = modelLatency[config.model] || null;
+    let readiness = 'unknown (click Diagnostics or Warm model to check)';
+    if (status) {
+        if (status.reachable === false) { readiness = 'unreachable on loopback'; }
+        else if (!status.installed) { readiness = 'selected model not installed (no download attempted)'; }
+        else {
+            readiness = status.resident
+                ? 'resident in Ollama (ready)'
+                : 'installed, not loaded (cold load needed)';
+        }
+        if (status.error) { readiness += ' — ' + status.error; }
+    }
+    const state = history || emptyHistory();
+    let messageCount = 0;
+    let charCount = 0;
+    for (const chat of state.chats) {
+        for (const msg of chat.messages) {
+            messageCount += 1;
+            charCount += String(msg.text || '').length;
+        }
+    }
+    return {
+        schema: 'ai-chat-diagnostics/v1',
+        generatedAt: nowIso(),
+        enabled: config.enabled,
+        host: config.host,
+        port: config.port,
+        model: config.model,
+        explainPredict: config.explainPredict || 'auto',
+        timeoutMs: 900000,
+        readinessTimeoutMs: 15000,
+        readiness,
+        lastError: lastModelError || 'none',
+        lastLatency: latency
+            ? (latency.ms / 1000).toFixed(1) + 's (' + latency.outcome + ') at ' + latency.at
+            : 'none',
+        history: state.chats.length + ' chats / ' + messageCount + ' messages / '
+            + charCount + ' chars (local only)',
+        features: featureFlags(),
+        status: status
+    };
+}
+
+function showDiagnostics() {
+    const report = diagnosticsSnapshot();
+    if (!currentPanel && extensionContext) { openPanel(extensionContext); }
+    postToPanel({ type: 'diagnostics', report });
+    return report;
 }
 
 // Explicit user action only: inserts the chosen reply into the active editor
@@ -231,11 +299,10 @@ async function warmModelRequest() {
         return true;
     } catch (error) {
         if (token.aborted) { return false; }
-        recordModelLatency(config.model, startedAt,
-            String(error.message || '').includes('timeout') ? 'timeout' : 'failed');
+        const reason = recordModelFailure(error, config, startedAt);
         postToPanel({
             type: 'notice',
-            answer: 'Warm-up failed: ' + describeModelError(error, config) + '. Chat stays on labelled offline answers until the model is available.',
+            answer: 'Warm-up failed: ' + reason + '. Chat stays on labelled offline answers until the model is available.',
             label: 'LOCAL MODEL — unavailable',
             hints: []
         });
@@ -880,10 +947,11 @@ async function setModelEnabled(enabled) {
                 });
             }
         }).catch((error) => {
+            lastModelError = describeModelError(error, config);
             if (panel) {
                 panel.webview.postMessage({
                     type: 'notice',
-                    answer: 'Installed model warm-up failed: ' + describeModelError(error, config)
+                    answer: 'Installed model warm-up failed: ' + lastModelError
                         + '. Chat will stay on labelled offline answers until it is available.',
                     label: 'LOCAL MODEL — unavailable',
                     hints: []
@@ -966,11 +1034,10 @@ async function answerMessage(message, topic, allowSecrets) {
                 void refreshModelStatus();
             } catch (error) {
                 if (token.aborted) { return null; }
-                recordModelLatency(config.model, startedAt,
-                    String(error.message || '').includes('timeout') ? 'timeout' : 'failed');
+                recordModelFailure(error, config, startedAt);
                 const fallback = offlineReply(message, topic);
                 fallback.label = 'LOCAL MODEL FALLBACK — offline answer ('
-                    + describeModelError(error, config) + ')';
+                    + lastModelError + ')';
                 fallback.hints = (fallback.hints || []).concat(statusHint() ? [statusHint()] : []);
                 reply = fallback;
                 maybeTimeoutHint(error, config);
@@ -1107,11 +1174,10 @@ async function continueAnswer() {
             void refreshModelStatus();
         } catch (error) {
             if (token.aborted) { return null; }
-            recordModelLatency(config.model, startedAt,
-                String(error.message || '').includes('timeout') ? 'timeout' : 'failed');
+            recordModelFailure(error, config, startedAt);
             reply = offlineReply('continue the previous answer', continuation.topic);
             reply.label = 'LOCAL MODEL FALLBACK — continuation unavailable ('
-                + describeModelError(error, config) + ')';
+                + lastModelError + ')';
             maybeTimeoutHint(error, config);
             void refreshModelStatus();
         }
@@ -1260,11 +1326,10 @@ async function explainMessage(text, allowSecrets) {
             void refreshModelStatus();
         } catch (error) {
             if (token.aborted) { return null; }
-            recordModelLatency(config.model, startedAt,
-                String(error.message || '').includes('timeout') ? 'timeout' : 'failed');
+            recordModelFailure(error, config, startedAt);
             const fallback = developerExplain(input);
             fallback.label = 'LOCAL MODEL FALLBACK — offline explanation ('
-                + describeModelError(error, config) + ')';
+                + lastModelError + ')';
             reply = fallback;
             maybeTimeoutHint(error, config);
             void refreshModelStatus();
@@ -1338,11 +1403,10 @@ async function codeContinueMessage(text, allowSecrets) {
             void refreshModelStatus();
         } catch (error) {
             if (token.aborted) { return null; }
-            recordModelLatency(config.model, startedAt,
-                String(error.message || '').includes('timeout') ? 'timeout' : 'failed');
+            recordModelFailure(error, config, startedAt);
             const fallback = offlineCodeContinue(input);
             fallback.label = 'LOCAL MODEL FALLBACK — offline code scaffold ('
-                + describeModelError(error, config) + ')';
+                + lastModelError + ')';
             reply = fallback;
             maybeTimeoutHint(error, config);
             void refreshModelStatus();
@@ -1446,6 +1510,8 @@ function openPanel(context) {
             await codeContinueMessage(message.text, message.allowSecrets);
         } else if (message.type === 'warmModel') {
             await warmModelRequest();
+        } else if (message.type === 'diagnostics') {
+            showDiagnostics();
         } else if (message.type === 'setFastModel') {
             await setAdapterModel(DEFAULT_MODEL);
         } else if (message.type === 'insertIntoEditor') {
@@ -1564,6 +1630,9 @@ function activate(context) {
         vscode.commands.registerCommand('aichat.open', () => openPanel(context)),
         vscode.commands.registerCommand('aichat.getHints', () => getHints()),
         vscode.commands.registerCommand('aichat.autoConfig', () => autoConfigure()),
+        vscode.commands.registerCommand('aiChat.diagnostics', () => showDiagnostics()),
+        vscode.commands.registerCommand('aichat.diagnostics', () =>
+            vscode.commands.executeCommand('aiChat.diagnostics')),
         vscode.commands.registerCommand('aichat.continueCode', () => vscode.commands.executeCommand('aiChat.continueCode')),
         vscode.commands.registerCommand('aichat.askSelection', () => vscode.commands.executeCommand('aiChat.askSelection')),
         vscode.commands.registerCommand('aichat.explainSelection', () => vscode.commands.executeCommand('aiChat.explainSelection')),
@@ -1599,6 +1668,8 @@ function deactivate() {
     // A later activation reloads history and readability from globalState.
     history = null;
     easyRead = null;
+    lastModelStatus = null;
+    lastModelError = null;
 }
 
 module.exports = {
@@ -1612,6 +1683,8 @@ module.exports = {
     warmModelRequest,
     insertIntoEditor,
     refreshModelStatus,
+    diagnosticsSnapshot,
+    showDiagnostics,
     setModelEnabled,
     setAdapterModel,
     MODEL_OPTIONS,
@@ -1659,5 +1732,7 @@ module.exports = {
         extensionContext = null;
         history = null;
         easyRead = null;
+        lastModelStatus = null;
+        lastModelError = null;
     }
 };

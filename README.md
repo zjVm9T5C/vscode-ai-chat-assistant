@@ -177,8 +177,11 @@ Constraints hints to a request.
   (`LOCAL MODEL — cancelled`). Composer/model buttons are disabled while a
   request is in flight; switching, clearing or deleting a chat, changing the
   selected model, or disabling the model also aborts the active request.
-- **Copy code:** assistant messages with a fenced code block get a **Copy code**
-  button that copies the first code block to the clipboard; it never edits files.
+- **Copy code & code labels:** fenced code blocks show a language label, and
+  shell snippets get a `SHELL — review / dry-run first (never auto-run)` badge.
+  Messages with a fenced block get a **Copy code** button that copies the first
+  code block to the clipboard (no file edits); assistant messages also have a
+  display-only **Wrap as code block** / **Show formatted reply** toggle.
 - **Model status & Warm model:** the header shows the selected model's loopback
   readiness from `/api/tags` + `/api/ps` (`resident`, `installed, not loaded`,
   or `unreachable`, with check time) plus the last per-model reply latency and
@@ -192,6 +195,13 @@ Constraints hints to a request.
   `DB_HOST/DB_USER/DB_PASS`, PHP explain, Python file read, Bash read-only,
   SQL parameterized, JS unit test). Clicking a preset only fills the composer;
   it never sends or enables the model.
+- **Diagnostics:** the header **Diagnostics** button (or
+  `AI Chat: Show AI Chat Diagnostics`) displays loopback readiness, sanitized
+  last error, last latency, effective settings/timeouts and local history
+  counts. It reads no credentials, files or external hosts.
+- **Keybindings:** with text selected in an editor, `Ctrl+Alt+Shift+A` asks in
+  chat, `Ctrl+Alt+Shift+E` explains the selection, and `Ctrl+Alt+Shift+C`
+  continues code from the selection.
 - **Editor insertion (explicit action only):** assistant messages have
   **Insert at cursor** and **Replace selection** buttons; they apply only after
   your click, using VS Code's editor edit API. Nothing is applied automatically.

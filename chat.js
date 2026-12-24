@@ -60,9 +60,26 @@ button.preset { font-size:14px; padding:5px 8px;
   color: var(--vscode-foreground, #e6edf7);
   background: var(--vscode-button-secondaryBackground, #2a3a6b);
   border:1px solid var(--vscode-panel-border, #5a6685); }
-button.insert, button.replace, button.msg-action, button.model-action { margin-top:7px; font-size:14px; padding:6px 10px;
+button.insert, button.replace, button.msg-action, button.model-action,
+button.wrap-code { margin-top:7px; font-size:14px; padding:6px 10px;
   border-color: var(--vscode-panel-border, #5a6685); color: var(--vscode-foreground, #e6edf7);
   background: transparent; }
+.code-block { margin:7px 0; border:1px solid var(--vscode-panel-border, #5a6685);
+  border-radius:3px; overflow:hidden; }
+.code-meta { display:flex; gap:8px; flex-wrap:wrap; align-items:center;
+  padding:4px 8px; font-size:13px;
+  background: var(--vscode-editorWidget-background, #18213a);
+  border-bottom:1px solid var(--vscode-panel-border, #5a6685); }
+.code-lang { font-family: var(--vscode-editor-font-family, monospace);
+  font-weight:700; color: var(--vscode-foreground, #e6edf7); }
+.code-badge { font-size:12px; padding:1px 6px; border-radius:3px;
+  color: var(--vscode-editorWarning-foreground, #d29922);
+  border:1px solid var(--vscode-editorWarning-foreground, #d29922); }
+.code-block pre { margin:0; border:0; border-radius:0; }
+.msg-body .wrap-as-code { margin:7px 0; }
+.diagnostics { display:none; white-space:pre-wrap; word-break:break-word;
+  font-family: var(--vscode-editor-font-family, monospace); font-size:13px; }
+.diagnostics.visible { display:block; }
 .secret-guard { display:none; border:2px solid var(--vscode-editorWarning-foreground, #d29922);
   border-radius:4px; padding:8px 10px; margin-bottom:10px;
   background: var(--vscode-editorWidget-background, #18213a); }
@@ -222,6 +239,7 @@ body.easy-read mark, body.easy-read .locked-bar, body.easy-read .footer-bar { bo
 body.easy-read button, body.easy-read button.secondary, body.easy-read button.topic,
 body.easy-read button.explain, body.easy-read button.copy-code,
 body.easy-read button.insert, body.easy-read button.replace, body.easy-read button.msg-action,
+body.easy-read button.wrap-code,
 body.easy-read button.preset, body.easy-read button.model-action, body.easy-read button.slide-toggle,
 body.easy-read button#makeSlide, body.easy-read button#makeSlide.on,
 body.easy-read button.icon, body.easy-read button#easyRead,
@@ -236,7 +254,10 @@ body.easy-read .model-picker, body.easy-read .model-picker select {
 body.easy-read .slide-content { border-left:6px solid #000000; }
 body.easy-read .slide-progress { border:2px solid #000000; background:#ffffff; }
 body.easy-read .slide-progress > span { background:#000000; }
-body.easy-read .msg pre { color:#000000; background:#f2f2f2; border:1px solid #000000; }
+body.easy-read .msg pre, body.easy-read .code-block, body.easy-read .code-meta,
+body.easy-read .diagnostics { color:#000000; background:#f2f2f2; border:1px solid #000000; }
+body.easy-read .code-lang, body.easy-read .code-badge { color:#000000; border:1px solid #000000; }
+body.easy-read button#diagnostics { color:#000000; background:#ffffff; border:2px solid #000000; }
 body.easy-read .msg code { color:#000000; border-bottom:1px solid #000000; }
 body.easy-read .msg.assistant .who { font-style:normal; }
 
@@ -274,6 +295,9 @@ const SCRIPT = `
   var modelOptions = Array.isArray(initial.modelOptions) ? initial.modelOptions : [];
   var tick = String.fromCharCode(96);
   var explainSources = [];
+  // Display-only per-message toggle: render a reply as a single fenced Markdown
+  // code block without changing stored chat history or model input.
+  var wrappedSources = Object.create(null);
   var activeChatId = initialHistory && initialHistory.activeId ? initialHistory.activeId : '';
   // A pending local-model request is a status, never a chat message. It is
   // cleared on any new state from the extension and by a watchdog, so an
@@ -312,23 +336,60 @@ const SCRIPT = `
     }
     return html;
   }
-  function formatText(value) {
-    var escaped = esc(value);
+  var SHELL_LANGS = ['bash', 'sh', 'shell', 'zsh', 'ksh', 'fish', 'console',
+    'terminal', 'powershell', 'ps1', 'cmd', 'bat'];
+  var SHELL_PREFIXES = ['$ ', 'sudo ', 'systemctl ', 'journalctl ', 'curl ',
+    'kubectl ', 'pulumi ', 'salt-call ', 'dnf ', 'rpm ', 'rm ', 'chmod ', 'ssh ',
+    'chown ', 'mv ', 'cp '];
+  function codeLanguage(info) {
+    var raw = String(info || '').trim().split(/\\s+/)[0].toLowerCase();
+    if (!raw || raw.length > 24 || !/^[a-z0-9_+#.-]+$/.test(raw)) { return 'text'; }
+    return raw;
+  }
+  function shellSnippet(lang, code) {
+    if (SHELL_LANGS.indexOf(lang) !== -1) { return true; }
+    if (lang !== 'text') { return false; }
+    var lines = String(code || '').split('\\n');
+    for (var i = 0; i < lines.length; i += 1) {
+      var line = lines[i].trim();
+      if (!line || line.charAt(0) === '#' || line.charAt(0) === '/') { continue; }
+      for (var j = 0; j < SHELL_PREFIXES.length; j += 1) {
+        if (line.indexOf(SHELL_PREFIXES[j]) === 0) { return true; }
+      }
+      return false;
+    }
+    return false;
+  }
+  function formatCodeFence(info, code) {
+    var lang = codeLanguage(info);
+    var badge = shellSnippet(lang, code)
+      ? '<span class="code-badge">SHELL — review / dry-run first (never auto-run)</span>'
+      : '';
+    return '<div class="code-block"><div class="code-meta"><span class="code-lang">' +
+      esc(lang) + '</span>' + badge + '</div><pre><code>' + code.trim() + '</code></pre></div>';
+  }
+  function formatText(value, wrapAsCode) {
+    var raw = String(value == null ? '' : value);
+    if (wrapAsCode === true) {
+      return '<pre class="wrap-as-code"><code>' + esc(raw) + '</code></pre>';
+    }
+    var escaped = esc(raw);
     // Quote lines are generated by the quote feature. Show them as a block
     // quote instead of literal ">" text.
     escaped = escaped.replace(/(^|\\n)(&gt;[^\\n]*(?:\\n&gt;[^\\n]*)*)/g, function (all, lead, block) {
       return lead + '<blockquote>' + block.replace(/(^|\\n)&gt;\\s?/g, '$1') + '</blockquote>';
     });
     var triple = tick + tick + tick;
-    var pieces = escaped.split(triple);
+    var fenceRe = new RegExp('(^|\\\\n)' + triple + '([^\\\\n]*)\\\\n([\\\\s\\\\S]*?)\\\\n?' + triple, 'g');
     var html = '';
-    for (var i = 0; i < pieces.length; i += 1) {
-      if (i % 2) {
-        html += '<pre><code>' + pieces[i].trim() + '</code></pre>';
-      } else {
-        html += formatInline(pieces[i]);
-      }
+    var last = 0;
+    var match;
+    while ((match = fenceRe.exec(escaped)) !== null) {
+      html += formatInline(escaped.slice(last, match.index + match[1].length));
+      html += formatCodeFence(match[2], match[3]);
+      last = fenceRe.lastIndex;
     }
+    html += formatInline(escaped.slice(last));
     return html;
   }
   function isExplainable(value) {
@@ -503,16 +564,18 @@ const SCRIPT = `
     var box = document.createElement('div');
     box.className = 'msg ' + role;
     var who = role === 'user' ? 'You' : 'Assistant';
+    var sourceIndex = explainSources.length;
+    var sourceText = String(text == null ? '' : text);
+    var wrapped = wrappedSources[sourceIndex] === true;
+    explainSources.push(sourceText);
     var html = '<span class="who">' + esc(who) + '</span>';
     if (label) { html += '<span class="label">' + esc(label) + '</span>'; }
-    html += '<div>' + formatText(text) + '</div>';
+    html += '<div class="msg-body">' + formatText(sourceText, wrapped) + '</div>';
     if (hints && hints.length) {
       html += '<ul>';
       hints.forEach(function (hint) { html += '<li>' + esc(hint) + '</li>'; });
       html += '</ul>';
     }
-    var sourceIndex = explainSources.length;
-    explainSources.push(String(text == null ? '' : text));
     if (role === 'assistant' && isExplainable(text)) {
       html += '<button class="explain" data-explain="' + sourceIndex +
         '" title="Explain this code or error in detail with the installed model when enabled, otherwise labelled offline notes">Explain</button>';
@@ -524,6 +587,8 @@ const SCRIPT = `
         '" title="Copy the first fenced code block to the clipboard (no file changes)">Copy code</button>';
     }
     if (role === 'assistant') {
+      html += '<button class="wrap-code" title="Display-only toggle: wrap this reply as one Markdown code block (does not change history or model input)">'
+        + (wrapped ? 'Show formatted reply' : 'Wrap as code block') + '</button>';
       html += '<button class="insert" data-insert="cursor" data-source="' + sourceIndex +
         '" title="Explicit action: insert this reply at the active editor cursor">Insert at cursor</button>';
       html += '<button class="replace" data-insert="replace" data-source="' + sourceIndex +
@@ -538,6 +603,16 @@ const SCRIPT = `
     if (modelAction) {
       modelAction.addEventListener('click', function () {
         post('setFastModel');
+      });
+    }
+    var wrapButton = box.querySelector('button.wrap-code');
+    if (wrapButton) {
+      wrapButton.addEventListener('click', function () {
+        var next = wrappedSources[sourceIndex] !== true;
+        wrappedSources[sourceIndex] = next;
+        var body = box.querySelector('.msg-body');
+        if (body) { body.innerHTML = formatText(sourceText, next); }
+        wrapButton.textContent = next ? 'Show formatted reply' : 'Wrap as code block';
       });
     }
     var insertButton = box.querySelector('button.insert');
@@ -1019,6 +1094,9 @@ const SCRIPT = `
   document.getElementById('warmModel').addEventListener('click', function () {
     post('warmModel');
   });
+  document.getElementById('diagnostics').addEventListener('click', function () {
+    post('diagnostics');
+  });
   function renderPresets() {
     var box = document.getElementById('presets');
     if (!box) { return; }
@@ -1164,6 +1242,25 @@ const SCRIPT = `
       }
     } else if (message.type === 'modelStatus') {
       renderModelStatus(message.status || null);
+    } else if (message.type === 'diagnostics') {
+      var diag = document.getElementById('diagnosticsBox');
+      if (diag) {
+        var report = message.report || {};
+        var lines = ['LOCAL DIAGNOSTICS — ' + String(report.generatedAt || 'unknown')];
+        lines.push('Adapter enabled: ' + (report.enabled === true ? 'yes' : 'no (offline)'));
+        lines.push('Loopback: ' + String(report.host || '127.0.0.1') + ':' + String(report.port || 11434));
+        lines.push('Model: ' + String(report.model || ''));
+        lines.push('Explain tokens: ' + String(report.explainPredict || 'auto'));
+        lines.push('Timeouts: ' + String(report.timeoutMs || 900000) + ' ms generate / '
+          + String(report.readinessTimeoutMs || 15000) + ' ms status');
+        lines.push('Readiness: ' + String(report.readiness || 'unknown'));
+        lines.push('Last error: ' + String(report.lastError || 'none'));
+        lines.push('Last latency: ' + String(report.lastLatency || 'none'));
+        lines.push('Local history: ' + String(report.history || 'unknown'));
+        lines.push('No tokens, credentials, files or external hosts are read or shown.');
+        diag.textContent = lines.join('\\n');
+        diag.className = 'diagnostics visible';
+      }
     } else if (message.type === 'clearContinue') {
       setContinue(false);
     } else if (message.type === 'easyReadState') {
@@ -1223,7 +1320,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '<style nonce="' + nonce + '">' + STYLE + '</style>',
         '</head>',
         '<body class="' + escHtml(featureClasses(state.features)) + '">',
-        '<header><h1>AI Chat Assistant</h1><span class="badge" id="badge">' + escHtml(OFFLINE_LABEL) + '</span><label class="model-picker" for="modelSelect">Model <select id="modelSelect" title="Choose an installed loopback model; used only when the installed model is enabled"></select></label><button id="modelToggle" class="secondary">Use installed model</button><button id="warmModel" class="secondary" title="Check /api/ps and load the selected installed model ahead of time (loopback only, no download)">Warm model</button><button id="easyRead" aria-pressed="false" title="Plain high-contrast text, larger and without coloured labels">Easy read</button></header>',
+        '<header><h1>AI Chat Assistant</h1><span class="badge" id="badge">' + escHtml(OFFLINE_LABEL) + '</span><label class="model-picker" for="modelSelect">Model <select id="modelSelect" title="Choose an installed loopback model; used only when the installed model is enabled"></select></label><button id="modelToggle" class="secondary">Use installed model</button><button id="warmModel" class="secondary" title="Check /api/ps and load the selected installed model ahead of time (loopback only, no download)">Warm model</button><button id="diagnostics" class="secondary" title="Show local adapter diagnostics: loopback readiness, last error, last latency, settings and history size (no credentials)">Diagnostics</button><button id="easyRead" aria-pressed="false" title="Plain high-contrast text, larger and without coloured labels">Easy read</button></header>',
         '<aside id="slideDeck" aria-label="Slide deck">',
         '<div class="slide-deck-head"><h2>SLIDES</h2><button id="slideClose" class="secondary" title="Close the slide deck">Close</button></div>',
         '<div id="slideHint" class="slide-hint">Click a number to jump. Keys: ← / → move, Home / End jump, Esc closes.</div>',
@@ -1249,6 +1346,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '<div id="meta" class="note"></div>',
         '<div id="modelNote" class="note"></div>',
         '<div id="modelStatus" class="note" role="status">Model status: unknown (click Warm model to check).</div>',
+        '<div id="diagnosticsBox" class="diagnostics" role="status"></div>',
         '<div class="topics" id="topics"></div>',
         '<div id="modelProgress" class="model-progress" role="status" aria-live="polite"></div>',
         '<div id="messages"></div>',

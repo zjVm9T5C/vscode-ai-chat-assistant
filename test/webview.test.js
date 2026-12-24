@@ -30,9 +30,12 @@ test('webview includes readiness, presets, guard and explicit action controls', 
         { activeId: 'c1', chats: [{ id: 'c1', title: 'Test', messages: [] }] },
         false
     );
-    for (const id of ['modelStatus', 'warmModel', 'presets', 'secretGuard', 'modelProgress']) {
+    for (const id of ['modelStatus', 'diagnostics', 'diagnosticsBox', 'warmModel',
+        'presets', 'secretGuard', 'modelProgress']) {
         assert.ok(html.includes('id="' + id + '"'), 'missing ' + id);
     }
+    assert.match(extractScript(html), /Wrap as code block/);
+    assert.match(extractScript(html), /Show formatted reply/);
     assert.match(html, /lastLatencyMs/);
     assert.match(html, /useFastModel/);
     assert.match(html, /Insert at cursor/);

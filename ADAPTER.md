@@ -50,8 +50,17 @@ It uses the same loopback endpoint and model as
 - Failure descriptions: `describeFailure()` maps timeouts to short actionable
   reasons (900 s `answer generation` cold-load/generation timeout vs 15 s
   readiness-check timeout), HTTP errors to `local Ollama returned HTTP <code>`,
-  and cancellation to `cancelled by user`. The extension appends the last known
-  status hint to fallback answers.
+  and cancellation to `cancelled by user`. Unknown low-level error text is never
+  echoed (it could contain host paths or credentials); it becomes a generic
+  loopback failure reason. The extension appends the last known status hint to
+  fallback answers and keeps a sanitized `lastModelError` for diagnostics.
+- Diagnostics: `diagnosticsSnapshot()` / `showDiagnostics()` report settings,
+  readiness, sanitized last error, last latency, feature flags and local
+  history counts — no credentials or host paths. Available from the webview
+  **Diagnostics** button or `aiChat.diagnostics` command.
+- Code message UX: fenced blocks show a language label and a shell
+  `review / dry-run first` badge; assistant replies have a display-only
+  **Wrap as code block** toggle.
 - Latency & timeout hint: the extension keeps in-memory `modelLatency` per
   model (`ms`, `at`, `outcome`) from the last successful or failed request and
   includes it in the `modelStatus` message. On a non-default model timeout,
