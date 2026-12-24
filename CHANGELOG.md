@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.19
+
+- **Last latency & faster-model hint:** records the last request duration and
+  outcome (`ok`, `timeout`, `failed`) per model in memory and shows it in the
+  header status line (e.g. `last reply 66.0s (ok)`). When a non-default model
+  times out, a labelled notice offers a **Use 0.5B instead** button that writes
+  only `aiChat.adapter.model` (never enables the adapter or downloads).
+- **Local prompt presets:** added `presets.js` with 6 placeholder-only examples
+  (PHP DB with `DB_HOST/DB_USER/DB_PASS`, PHP explain, Python file read,
+  Bash read-only, SQL parameterized, JS `node:test` unit test). Clicking a
+  preset only fills the composer; it never sends a request or enables the model.
+- **Committed offline test suite & VSIX verification:** added `node --test`
+  tests under `test/` for `adapter.js`, `code-detect.js`, `secret-guard.js`,
+  `presets.js`, offline chat data/auto-config, generated webview CSP/script
+  escaping, and extension behaviour (history normalization, secret guard +
+  override, cancel, readiness/latency, timeout hint, explicit editor actions).
+  Added `./run-tests.sh`, `./verify-vsix.sh` (checksum, manifest version,
+  allow-list and installed-copy comparison) and `SHA256SUMS`.
+
 ## 0.1.18
 
 - **Model readiness & clearer failures:** added `/api/tags` + `/api/ps` status

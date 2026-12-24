@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { OFFLINE_LABEL, TOPICS } = require('./chat-data');
 const { SECRET_PATTERNS } = require('./secret-guard');
+const { PROMPT_PRESETS } = require('./presets');
 
 const STYLE = `
 :root { color-scheme: light dark; }
@@ -54,7 +55,12 @@ button.explain, button.copy-code { margin-top:7px; font-size:14px; padding:6px 1
   border-color: var(--vscode-panel-border, #5a6685); color: var(--vscode-foreground, #e6edf7);
   background: transparent; }
 .model-progress button { font-size:14px; padding:5px 9px; }
-button.insert, button.replace, button.msg-action { margin-top:7px; font-size:14px; padding:6px 10px;
+.presets { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+button.preset { font-size:14px; padding:5px 8px;
+  color: var(--vscode-foreground, #e6edf7);
+  background: var(--vscode-button-secondaryBackground, #2a3a6b);
+  border:1px solid var(--vscode-panel-border, #5a6685); }
+button.insert, button.replace, button.msg-action, button.model-action { margin-top:7px; font-size:14px; padding:6px 10px;
   border-color: var(--vscode-panel-border, #5a6685); color: var(--vscode-foreground, #e6edf7);
   background: transparent; }
 .secret-guard { display:none; border:2px solid var(--vscode-editorWarning-foreground, #d29922);
@@ -216,7 +222,7 @@ body.easy-read mark, body.easy-read .locked-bar, body.easy-read .footer-bar { bo
 body.easy-read button, body.easy-read button.secondary, body.easy-read button.topic,
 body.easy-read button.explain, body.easy-read button.copy-code,
 body.easy-read button.insert, body.easy-read button.replace, body.easy-read button.msg-action,
-body.easy-read button.slide-toggle,
+body.easy-read button.preset, body.easy-read button.model-action, body.easy-read button.slide-toggle,
 body.easy-read button#makeSlide, body.easy-read button#makeSlide.on,
 body.easy-read button.icon, body.easy-read button#easyRead,
 body.easy-read button#slideClose, body.easy-read button#lockChat,
@@ -256,6 +262,7 @@ const SCRIPT = `
   var initialHistory = __HISTORY_JSON__;
   var easyRead = __EASY_READ_JSON__;
   var secretPatternSources = __SECRET_PATTERNS_JSON__;
+  var promptPresets = __PRESETS_JSON__;
   var secretRegexes = secretPatternSources.map(function (pattern) {
     return { label: pattern.label, regex: new RegExp(pattern.source, 'gi') };
   });
@@ -397,7 +404,12 @@ const SCRIPT = `
     else if (!status.installed) { text = 'Model status: not installed (no download attempted)'; }
     else if (status.resident) { text = 'Model status: resident in Ollama (ready)'; }
     else { text = 'Model status: installed, not loaded (first reply needs a cold load)'; }
-    box.textContent = text + (time ? ' · checked ' + time + ' UTC' : '');
+    var latency = '';
+    if (Number.isFinite(status.lastLatencyMs) && status.lastLatencyMs > 0) {
+      var seconds = (status.lastLatencyMs / 1000).toFixed(1);
+      latency = ' · last reply ' + seconds + 's (' + (status.lastLatencyOutcome || 'ok') + ')';
+    }
+    box.textContent = text + latency + (time ? ' · checked ' + time + ' UTC' : '');
     box.title = status.model + (status.error ? ' · ' + status.error : '')
       + (status.expiresAt ? ' · resident until ' + status.expiresAt : '');
   }
@@ -487,7 +499,7 @@ const SCRIPT = `
       return ok;
     } catch (e) { return false; }
   }
-  function add(role, text, label, hints) {
+  function add(role, text, label, hints, action, actionLabel) {
     var box = document.createElement('div');
     box.className = 'msg ' + role;
     var who = role === 'user' ? 'You' : 'Assistant';
@@ -517,7 +529,17 @@ const SCRIPT = `
       html += '<button class="replace" data-insert="replace" data-source="' + sourceIndex +
         '" title="Explicit action: replace the current editor selection with this reply">Replace selection</button>';
     }
+    if (action === 'useFastModel') {
+      html += '<button class="model-action" data-action="useFastModel" title="Switch aiChat.adapter.model to the installed 0.5B model only; does not enable the adapter or download">'
+        + esc(actionLabel || 'Use 0.5B instead') + '</button>';
+    }
     box.innerHTML = html;
+    var modelAction = box.querySelector('button.model-action');
+    if (modelAction) {
+      modelAction.addEventListener('click', function () {
+        post('setFastModel');
+      });
+    }
     var insertButton = box.querySelector('button.insert');
     if (insertButton) {
       insertButton.addEventListener('click', function () {
@@ -997,6 +1019,29 @@ const SCRIPT = `
   document.getElementById('warmModel').addEventListener('click', function () {
     post('warmModel');
   });
+  function renderPresets() {
+    var box = document.getElementById('presets');
+    if (!box) { return; }
+    box.textContent = '';
+    if (!Array.isArray(promptPresets)) { return; }
+    promptPresets.forEach(function (preset) {
+      var button = document.createElement('button');
+      button.className = 'preset';
+      button.textContent = preset.label;
+      button.title = 'Fill the composer with a local example: ' + preset.text.slice(0, 160);
+      button.addEventListener('click', function () {
+        if (activeLocked) { return; }
+        var input = document.getElementById('prompt');
+        if (!input) { return; }
+        input.value = String(preset.text || '');
+        input.focus();
+        if (typeof input.setSelectionRange === 'function') {
+          input.setSelectionRange(input.value.length, input.value.length);
+        }
+      });
+      box.appendChild(button);
+    });
+  }
   document.getElementById('modelToggle').addEventListener('click', function () {
     post('toggleModel', { enabled: !modelActive });
   });
@@ -1103,7 +1148,8 @@ const SCRIPT = `
       setContinue(!!reply.continueAvailable);
     } else if (message.type === 'notice') {
       setProgress(false);
-      add('assistant', message.answer || '', message.label || '', message.hints || []);
+      add('assistant', message.answer || '', message.label || '', message.hints || [],
+        message.action, message.actionLabel);
     } else if (message.type === 'prefill') {
       var input = document.getElementById('prompt');
       if (input) {
@@ -1127,6 +1173,7 @@ const SCRIPT = `
   });
   renderEasyRead();
   renderTopics();
+  renderPresets();
   renderContext(initial);
   renderHistory(initialHistory);
   renderMessagesFromHistory(initialHistory);
@@ -1164,7 +1211,8 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         .replace('__EASY_READ_JSON__', easyRead === true ? 'true' : 'false')
         .replace('__SECRET_PATTERNS_JSON__', jsonForScript(
             SECRET_PATTERNS.map((pattern) => ({ label: pattern.label, source: pattern.source }))
-        ));
+        ))
+        .replace('__PRESETS_JSON__', jsonForScript(PROMPT_PRESETS));
     return [
         '<!DOCTYPE html>',
         '<html lang="en">',
@@ -1211,6 +1259,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '</div>',
         '<div id="lockedBar" class="locked-bar" role="status"><span class="note">🔒 This conversation is locked. New messages are disabled; unlock to resume.</span><button id="unlockHere" class="secondary">Unlock conversation</button></div>',
         '<div id="secretGuard" class="secret-guard" role="alert"></div>',
+        '<div class="presets" id="presets" aria-label="Local prompt presets"></div>',
         '<div class="composer">',
         '<textarea id="prompt" placeholder="Ask a question, or type a code comment like: // php code echo hello word with reverse engnier  |  # python code function connect to database"></textarea>',
         '<button id="send">Send</button>',

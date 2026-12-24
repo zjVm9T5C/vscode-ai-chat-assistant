@@ -73,6 +73,17 @@ let webviewReady = false;
 let pendingWebviewMessages = [];
 // Last loopback /api/tags + /api/ps readiness snapshot (never credentials).
 let lastModelStatus = null;
+// In-memory only: last successful/failed request duration per model name.
+const modelLatency = Object.create(null);
+
+function recordModelLatency(model, startedAt, outcome) {
+    if (!model || !Number.isFinite(startedAt)) { return; }
+    modelLatency[model] = {
+        ms: Math.max(1, Date.now() - startedAt),
+        at: nowIso(),
+        outcome: String(outcome || 'ok').slice(0, 20)
+    };
+}
 
 // Bounded readiness check used by the header status line and after failures.
 async function refreshModelStatus() {
@@ -98,8 +109,34 @@ async function refreshModelStatus() {
             error: describeFailure(error, quick.model)
         };
     }
+    const latency = modelLatency[quick.model];
+    if (latency) {
+        lastModelStatus.lastLatencyMs = latency.ms;
+        lastModelStatus.lastLatencyAt = latency.at;
+        lastModelStatus.lastLatencyOutcome = latency.outcome;
+    }
     postToPanel({ type: 'modelStatus', status: lastModelStatus });
     return lastModelStatus;
+}
+
+// When a slower model times out on this CPU-only host, offer a one-click switch
+// to the already-installed 0.5B model. Writes aiChat.adapter.model only; never
+// enables the adapter or downloads anything.
+function maybeTimeoutHint(error, config) {
+    const message = String((error && error.message) || '');
+    if (!message.includes('local model timeout') || !config || config.model === DEFAULT_MODEL) {
+        return;
+    }
+    postToPanel({
+        type: 'notice',
+        answer: 'The selected model (' + config.model + ') timed out on this CPU-only host. '
+            + 'Qwen2.5 0.5B (already installed) is much faster. Click "Use 0.5B instead" to switch '
+            + 'models only; this does not enable the adapter or download anything.',
+        label: 'LOCAL MODEL — faster model available',
+        hints: [],
+        action: 'useFastModel',
+        actionLabel: 'Use 0.5B instead'
+    });
 }
 
 function statusHint() {
@@ -179,9 +216,11 @@ async function warmModelRequest() {
         'LOCAL MODEL — warming',
         'Checking /api/ps and loading ' + config.model + ' on loopback (no download). Click Cancel request to abort.'
     );
+    const startedAt = Date.now();
     try {
         await warmModel({ host: config.host, port: config.port, model: config.model }, token);
         if (token.aborted) { return false; }
+        recordModelLatency(config.model, startedAt, 'ok');
         postToPanel({
             type: 'notice',
             answer: 'Installed model is loaded and resident in Ollama. Replies are labelled LOCAL MODEL; verify them against host evidence before acting.',
@@ -192,12 +231,15 @@ async function warmModelRequest() {
         return true;
     } catch (error) {
         if (token.aborted) { return false; }
+        recordModelLatency(config.model, startedAt,
+            String(error.message || '').includes('timeout') ? 'timeout' : 'failed');
         postToPanel({
             type: 'notice',
             answer: 'Warm-up failed: ' + describeModelError(error, config) + '. Chat stays on labelled offline answers until the model is available.',
             label: 'LOCAL MODEL — unavailable',
             hints: []
         });
+        maybeTimeoutHint(error, config);
         await refreshModelStatus();
         return false;
     } finally {
@@ -912,6 +954,7 @@ async function answerMessage(message, topic, allowSecrets) {
                 'LOCAL MODEL — loading',
                 'Asking the installed loopback model. On this host a cold reply can take several minutes; click Cancel request to stop it. The answer will be labelled LOCAL MODEL.'
             );
+            const startedAt = Date.now();
             try {
                 reply = await sendChat({
                     host: config.host,
@@ -919,14 +962,18 @@ async function answerMessage(message, topic, allowSecrets) {
                     model: config.model
                 }, message, topic, token);
                 if (token.aborted) { return null; }
+                recordModelLatency(config.model, startedAt, 'ok');
                 void refreshModelStatus();
             } catch (error) {
                 if (token.aborted) { return null; }
+                recordModelLatency(config.model, startedAt,
+                    String(error.message || '').includes('timeout') ? 'timeout' : 'failed');
                 const fallback = offlineReply(message, topic);
                 fallback.label = 'LOCAL MODEL FALLBACK — offline answer ('
                     + describeModelError(error, config) + ')';
                 fallback.hints = (fallback.hints || []).concat(statusHint() ? [statusHint()] : []);
                 reply = fallback;
+                maybeTimeoutHint(error, config);
                 void refreshModelStatus();
             } finally {
                 endModelRequest(token);
@@ -1045,6 +1092,7 @@ async function continueAnswer() {
         'LOCAL MODEL — continuing',
         'Continuing from the previous AI reply (quoted) with the installed loopback model. This host can take several minutes per step; click Cancel request to stop it.'
     );
+    const startedAt = Date.now();
     try {
         try {
             reply = await continueChat(
@@ -1055,12 +1103,16 @@ async function continueAnswer() {
                 token
             );
             if (token.aborted) { return null; }
+            recordModelLatency(config.model, startedAt, 'ok');
             void refreshModelStatus();
         } catch (error) {
             if (token.aborted) { return null; }
+            recordModelLatency(config.model, startedAt,
+                String(error.message || '').includes('timeout') ? 'timeout' : 'failed');
             reply = offlineReply('continue the previous answer', continuation.topic);
             reply.label = 'LOCAL MODEL FALLBACK — continuation unavailable ('
                 + describeModelError(error, config) + ')';
+            maybeTimeoutHint(error, config);
             void refreshModelStatus();
         }
     } finally {
@@ -1195,6 +1247,7 @@ async function explainMessage(text, allowSecrets) {
             'LOCAL MODEL — detailed explanation',
             'Asking the installed loopback model (' + config.model + ') for a long, detailed explanation. On this host this can take several minutes; click Cancel request to stop it.'
         );
+        const startedAt = Date.now();
         try {
             reply = await sendExplain({
                 host: config.host,
@@ -1203,13 +1256,17 @@ async function explainMessage(text, allowSecrets) {
                 explainPredict: config.explainPredict
             }, input, token);
             if (token.aborted) { return null; }
+            recordModelLatency(config.model, startedAt, 'ok');
             void refreshModelStatus();
         } catch (error) {
             if (token.aborted) { return null; }
+            recordModelLatency(config.model, startedAt,
+                String(error.message || '').includes('timeout') ? 'timeout' : 'failed');
             const fallback = developerExplain(input);
             fallback.label = 'LOCAL MODEL FALLBACK — offline explanation ('
                 + describeModelError(error, config) + ')';
             reply = fallback;
+            maybeTimeoutHint(error, config);
             void refreshModelStatus();
         } finally {
             endModelRequest(token);
@@ -1268,6 +1325,7 @@ async function codeContinueMessage(text, allowSecrets) {
             'LOCAL MODEL — code continuation',
             'Asking the installed loopback model (' + config.model + ') to continue the code. This can take several minutes on this host; click Cancel request to stop it.'
         );
+        const startedAt = Date.now();
         try {
             reply = await sendCodeContinue({
                 host: config.host,
@@ -1276,13 +1334,17 @@ async function codeContinueMessage(text, allowSecrets) {
                 explainPredict: config.explainPredict
             }, input, token);
             if (token.aborted) { return null; }
+            recordModelLatency(config.model, startedAt, 'ok');
             void refreshModelStatus();
         } catch (error) {
             if (token.aborted) { return null; }
+            recordModelLatency(config.model, startedAt,
+                String(error.message || '').includes('timeout') ? 'timeout' : 'failed');
             const fallback = offlineCodeContinue(input);
             fallback.label = 'LOCAL MODEL FALLBACK — offline code scaffold ('
                 + describeModelError(error, config) + ')';
             reply = fallback;
+            maybeTimeoutHint(error, config);
             void refreshModelStatus();
         } finally {
             endModelRequest(token);
@@ -1384,6 +1446,8 @@ function openPanel(context) {
             await codeContinueMessage(message.text, message.allowSecrets);
         } else if (message.type === 'warmModel') {
             await warmModelRequest();
+        } else if (message.type === 'setFastModel') {
+            await setAdapterModel(DEFAULT_MODEL);
         } else if (message.type === 'insertIntoEditor') {
             await insertIntoEditor(message.text, message.mode);
         } else if (message.type === 'getHints') {
@@ -1562,6 +1626,10 @@ module.exports = {
     explainMessage,
     codeContinueMessage,
     historySnapshot: historyView,
+    normalizeHistory,
+    normalizeChat,
+    normalizeMessage,
+    emptyHistory,
     newChat,
     selectChat,
     loadChat: selectChat,

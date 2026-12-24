@@ -181,10 +181,17 @@ Constraints hints to a request.
   button that copies the first code block to the clipboard; it never edits files.
 - **Model status & Warm model:** the header shows the selected model's loopback
   readiness from `/api/tags` + `/api/ps` (`resident`, `installed, not loaded`,
-  or `unreachable`, with check time). **Warm model** loads the already-installed
-  model ahead of a question (cancelable, no download). Failures now report a
-  concise reason — e.g. a 900 s generation/cold-load timeout vs a 15 s
-  readiness timeout vs an HTTP error — plus the last known model status.
+  or `unreachable`, with check time) plus the last per-model reply latency and
+  outcome (`last reply …s (ok|timeout|failed)`). **Warm model** loads the
+  already-installed model ahead of a question (cancelable, no download).
+  Failures now report a concise reason — e.g. a 900 s generation/cold-load
+  timeout vs a 15 s readiness timeout vs an HTTP error — plus the last known
+  model status. If a non-default model times out, **Use 0.5B instead** switches
+  `aiChat.adapter.model` only (no enable, no download).
+- **Prompt presets:** local placeholder-only examples (PHP DB with
+  `DB_HOST/DB_USER/DB_PASS`, PHP explain, Python file read, Bash read-only,
+  SQL parameterized, JS unit test). Clicking a preset only fills the composer;
+  it never sends or enables the model.
 - **Editor insertion (explicit action only):** assistant messages have
   **Insert at cursor** and **Replace selection** buttons; they apply only after
   your click, using VS Code's editor edit API. Nothing is applied automatically.
@@ -196,6 +203,12 @@ Constraints hints to a request.
 - The settings (`aiChat.adapter.enabled`, `aiChat.adapter.model`,
   `aiChat.adapter.explainTokens`) can also be changed directly in VS Code
   settings; the header controls are shortcuts for the same explicit opt-in.
+
+## Offline verification
+
+Run `./run-tests.sh` (npm-free `node --test` suite) and, after building a VSIX,
+`./verify-vsix.sh` (checksum, manifest version, packaged allow-list and
+installed-copy comparison). `SHA256SUMS` records the current release checksum.
 
 ## Safety design
 

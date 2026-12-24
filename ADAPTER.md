@@ -52,6 +52,18 @@ It uses the same loopback endpoint and model as
   readiness-check timeout), HTTP errors to `local Ollama returned HTTP <code>`,
   and cancellation to `cancelled by user`. The extension appends the last known
   status hint to fallback answers.
+- Latency & timeout hint: the extension keeps in-memory `modelLatency` per
+  model (`ms`, `at`, `outcome`) from the last successful or failed request and
+  includes it in the `modelStatus` message. On a non-default model timeout,
+  `maybeTimeoutHint()` posts a labelled notice with a `useFastModel` action
+  that calls `setAdapterModel(DEFAULT_MODEL)` — writing
+  `aiChat.adapter.model` only, never enabling the adapter or downloading.
+- Prompt presets: `presets.js` holds 6 local placeholder-only templates. The
+  webview renders them as buttons that fill the composer without sending.
+- Offline verification: `./run-tests.sh` runs `node --test` against local
+  loopback HTTP mocks (no npm, no external host); `./verify-vsix.sh` checks
+  checksum (`sha256sum -c`), `extension.vsixmanifest` version, the packaged
+  allow-list, and byte-for-byte equality with the installed copy.
 - Secret guard: `secret-guard.js` scans user input locally for likely
   credentials before any request (private keys, GitHub/Slack/AWS/JWT/API/Bearer
   tokens, credential assignments). It returns only category labels, never
