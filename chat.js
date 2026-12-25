@@ -307,6 +307,7 @@ const SCRIPT = `
     return { label: pattern.label, regex: new RegExp(pattern.source, 'gi') };
   });
   var pendingAction = null;
+  var capsuleImportPending = false;
   var vscode = (typeof acquireVsCodeApi === 'function') ? acquireVsCodeApi() : null;
   var topic = 'kubernetes';
   var modelActive = !!initial.modelActive;
@@ -510,6 +511,7 @@ const SCRIPT = `
     var field = document.getElementById('capsuleJson');
     if (!box || !field) { return; }
     field.value = String(prefill || '');
+    updateCapsulePreview(field.value);
     box.className = 'visible';
     field.focus();
   }
@@ -518,6 +520,36 @@ const SCRIPT = `
     var field = document.getElementById('capsuleJson');
     if (box) { box.className = ''; }
     if (field) { field.value = ''; }
+    capsuleImportPending = false;
+    updateCapsulePreview('');
+  }
+  function updateCapsulePreview(text) {
+    var box = document.getElementById('capsulePreview');
+    if (!box) { return; }
+    var trimmed = String(text == null ? '' : text).trim();
+    if (!trimmed) {
+      box.textContent = 'Preview: paste ai-chat-capsule/v1 JSON to inspect title and message counts (no message text is shown here).';
+      return;
+    }
+    var parsed;
+    try { parsed = JSON.parse(trimmed); } catch (e) { parsed = null; }
+    if (!parsed || parsed.schema !== 'ai-chat-capsule/v1' || !parsed.chat || !Array.isArray(parsed.chat.messages)) {
+      box.textContent = 'Preview: not an ai-chat-capsule/v1 chat capsule yet.';
+      return;
+    }
+    var title = String(parsed.chat.title || 'New chat').slice(0, 80);
+    if (scanSecrets(title).flagged) { title = '[possible credential — hidden]'; }
+    var users = 0;
+    var assistants = 0;
+    parsed.chat.messages.forEach(function (m) {
+      if (m && m.role === 'user') { users += 1; }
+      else if (m && m.role === 'assistant') { assistants += 1; }
+    });
+    var sum = /^[a-f0-9]{64}$/i.test(String(parsed.checksum || ''))
+      ? String(parsed.checksum).slice(0, 12) + '…' : 'not shown';
+    box.textContent = 'Preview (local only): "' + title + '" · ' + parsed.chat.messages.length
+      + ' messages (' + users + ' user, ' + assistants + ' assistant) · checksum ' + sum
+      + '. Full checksum and secret guard are verified on import.';
   }
   function showMinding(kind) {
     var el = document.getElementById('aiMinding');
@@ -1055,6 +1087,15 @@ const SCRIPT = `
     currentHistory = state || { chats: [] };
     renderSlideState(currentHistory);
     applyLockState(currentHistory);
+    var prov = document.getElementById('capsuleProvenance');
+    if (prov) {
+      var active = activeFromHistory(currentHistory);
+      var sum = active && /^[a-f0-9]{64}$/i.test(String(active.importedChecksum || ''))
+        ? String(active.importedChecksum).slice(0, 12) + '…' : '';
+      prov.textContent = sum
+        ? 'Imported chat capsule · checksum ' + sum + ' · stored chat text, not live host evidence.'
+        : '';
+    }
     var chats = Array.isArray(currentHistory.chats) ? currentHistory.chats : [];
     var shown = chats.filter(function (chat) { return matchesSearch(chat, historySearch); });
     var count = document.getElementById('historyCount');
@@ -1307,6 +1348,9 @@ const SCRIPT = `
     setContinue(false);
     post('newChat');
   });
+  document.getElementById('capsuleJson').addEventListener('input', function (event) {
+    updateCapsulePreview(event.target.value);
+  });
   document.getElementById('importCapsule').addEventListener('click', function () {
     setContinue(false);
     showCapsuleImport('');
@@ -1316,7 +1360,7 @@ const SCRIPT = `
     var text = field ? field.value.trim() : '';
     if (!text) { return; }
     hideSecretGuard();
-    hideCapsuleImport();
+    capsuleImportPending = true;
     post('importCapsuleText', { text: text });
   });
   document.getElementById('capsuleImportFile').addEventListener('click', function () {
@@ -1392,6 +1436,7 @@ const SCRIPT = `
       renderContext(message.state || {});
     } else if (message.type === 'history') {
       setProgress(false);
+      if (capsuleImportPending) { hideCapsuleImport(); }
       renderHistory(message.history || {});
       renderMessagesFromHistory(message.history || {});
     } else if (message.type === 'reply') {
@@ -1403,6 +1448,9 @@ const SCRIPT = `
       setContinue(!!reply.continueAvailable);
     } else if (message.type === 'notice') {
       setProgress(false);
+      if (capsuleImportPending && message.label && message.label.indexOf('CHAT CAPSULE') !== -1) {
+        capsuleImportPending = false;
+      }
       add('assistant', message.answer || '', message.label || '', message.hints || [],
         message.action, message.actionLabel);
     } else if (message.type === 'prefill') {
@@ -1522,6 +1570,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '<h2 id="currentTitle" class="current-title"></h2>',
         '<div id="meta" class="note"></div>',
         '<div id="modelNote" class="note"></div>',
+        '<div id="capsuleProvenance" class="note" role="status"></div>',
         '<div id="modelStatus" class="note" role="status">Model status: unknown (click Warm model to check).</div>',
         '<div id="diagnosticsBox" class="diagnostics" role="status"></div>',
         '<div class="topics" id="topics"></div>',
@@ -1532,12 +1581,13 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '<button id="continue">Continue (quote previous reply)</button>',
         '<button id="cancelContinue" class="secondary">Cancel</button>',
         '</div>',
-        '<div id="lockedBar" class="locked-bar" role="status"><span class="note">🔒 This conversation is locked. New messages are disabled; unlock to resume.</span><button id="unlockHere" class="secondary">Unlock conversation</button></div>',
+        '<div id="lockedBar" class="locked-bar" role="status"><span class="note">🔒 This conversation is locked. New messages are disabled; unlock to resume. Capsule import (Import JSON) still creates a new chat.</span><button id="unlockHere" class="secondary">Unlock conversation</button></div>',
         '<div id="secretGuard" class="secret-guard" role="alert"></div>',
         '<div id="aiMinding" class="note" role="status">AI reminder: review before sending. If the local model is enabled, your text is sent to the selected loopback model only; never include secrets/credentials.</div>',
         '<div id="capsuleImportBox" role="region" aria-label="Import chat capsule JSON">',
         '<div class="note">Paste a checksummed <code>ai-chat-capsule/v1</code> JSON here, or choose a local capsule file. '
         + 'The imported chat is added as a new conversation and shown here; no existing chat is overwritten.</div>',
+        '<div id="capsulePreview" class="note" role="status"></div>',
         '<textarea id="capsuleJson" placeholder="Paste chat capsule JSON here" aria-label="Chat capsule JSON"></textarea>',
         '<div><button id="capsuleImportText">Import into chat</button>'
         + '<button id="capsuleImportFile" class="secondary">Choose file…</button>'

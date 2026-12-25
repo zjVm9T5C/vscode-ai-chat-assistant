@@ -125,6 +125,10 @@ test('capsule JSON pasted into chat imports and is shown in chat history', async
     assert.equal(historyMsg.history.activeId, imported.id);
     const shown = historyMsg.history.chats.find((c) => c.id === imported.id);
     assert.ok(shown);
+    assert.equal(shown.importedChecksum, exported.checksum);
+    assert.equal(ext.normalizeHistory(mock.globalState.data['aiChat.history.v1']).chats
+        .find((c) => c.id === imported.id).importedChecksum, exported.checksum);
+    assert.ok(mock.getSaveDialog().fsPath.startsWith('/'), 'default save path must be absolute');
     assert.deepEqual(shown.messages.map((m) => m.text),
         ext.historySnapshot().chats.find((c) => c.id === imported.id).messages.map((m) => m.text));
 

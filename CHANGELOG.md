@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.26
+
+- **Capsule import UX fixes:** local pre-import preview (title, message/role
+  counts, checksum prefix — no message text shown; credential-like titles
+  masked); imported chats remember their verified checksum and show a
+  provenance note ("stored chat text, not live host evidence"); rejected
+  imports keep the pasted JSON in the import box so it can be corrected;
+  locked-chat bar now explains that capsule import still creates a new chat
+  via **Import JSON**; capsule save dialog uses an absolute default path.
+
 ## 0.1.25
 
 - **Import capsule JSON directly in chat:** pasting `ai-chat-capsule/v1` JSON

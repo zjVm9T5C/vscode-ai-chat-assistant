@@ -2,6 +2,8 @@
 
 const vscode = require('vscode');
 const crypto = require('node:crypto');
+const os = require('node:os');
+const path = require('node:path');
 const {
     createSampleSnapshot, offlineReply, developerExplain, hintsDocumentText,
     chatDocumentText, HINTS_LABEL, CHAT_EXPORT_LABEL, TOPICS, TOPIC_LABEL, REPLY_SCHEMA
@@ -419,6 +421,7 @@ function normalizeChat(raw) {
         .filter(Boolean)
         .slice(-HISTORY_LIMITS.maxMessages);
     const timestamp = nowIso();
+    const importedChecksum = asText(raw.importedChecksum, 64).toLowerCase();
     return {
         id: asText(raw.id, 80) || newChatId(),
         title: asText(raw.title, 80) || 'New chat',
@@ -426,6 +429,7 @@ function normalizeChat(raw) {
         updatedAt: asText(raw.updatedAt, 40) || timestamp,
         is_slide: raw.is_slide === true,
         locked: raw.locked === true,
+        importedChecksum: /^[a-f0-9]{64}$/.test(importedChecksum) ? importedChecksum : '',
         messages
     };
 }
@@ -457,6 +461,7 @@ function cloneHistory(input) {
             updatedAt: chat.updatedAt,
             is_slide: chat.is_slide === true,
             locked: chat.locked === true,
+            importedChecksum: asText(chat.importedChecksum, 64),
             messages: chat.messages.map((message) => ({
                 role: message.role,
                 text: message.text,
@@ -1416,9 +1421,10 @@ async function exportChatCapsule(id) {
         postToPanel({ type: 'notice', answer: 'Capsule export blocked: chat is too large for the safety size limit.', label: 'CHAT CAPSULE', hints: [] });
         return null;
     }
-    const defaultName = 'ai-chat-capsule-' + asText(chat.title, 40).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) + '.json';
+    const slug = asText(chat.title, 40).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+    const defaultPath = path.join(os.homedir(), 'ai-chat-capsule-' + (slug || 'chat') + '.json');
     const target = await vscode.window.showSaveDialog({
-        defaultUri: vscode.Uri.file(defaultName || 'ai-chat-capsule.json'),
+        defaultUri: vscode.Uri.file(defaultPath),
         filters: { 'AI Chat Capsule': ['json'] },
         saveLabel: 'Export Chat Capsule'
     });
@@ -1447,6 +1453,7 @@ async function importCapsuleChat(capsule) {
     chat.id = newChatId();
     chat.title = asText(title, 72) + ' (imported)';
     chat.updatedAt = nowIso();
+    chat.importedChecksum = capsule.checksum;
     history.chats.push(chat);
     if (history.chats.length > HISTORY_LIMITS.maxChats) {
         history.chats = history.chats.slice(-HISTORY_LIMITS.maxChats);
