@@ -85,6 +85,8 @@ button.wrap-code { margin-top:7px; font-size:14px; padding:6px 10px;
   background: var(--vscode-editorWidget-background, #18213a); }
 .secret-guard.visible { display:block; }
 .secret-guard .note { margin:0 0 8px; }
+#aiMinding { padding:6px 8px; border-left:3px solid var(--vscode-editorWarning-foreground, #d29922);
+  background: var(--vscode-editorWidget-background, #18213a); border-radius:2px; }
 .secret-guard button { margin-right:8px; }
 .composer { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start; }
 .footer-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center;
@@ -255,7 +257,7 @@ body.easy-read .slide-content { border-left:6px solid #000000; }
 body.easy-read .slide-progress { border:2px solid #000000; background:#ffffff; }
 body.easy-read .slide-progress > span { background:#000000; }
 body.easy-read .msg pre, body.easy-read .code-block, body.easy-read .code-meta,
-body.easy-read .diagnostics { color:#000000; background:#f2f2f2; border:1px solid #000000; }
+body.easy-read .diagnostics, body.easy-read #aiMinding { color:#000000; background:#f2f2f2; border:1px solid #000000; }
 body.easy-read .code-lang, body.easy-read .code-badge { color:#000000; border:1px solid #000000; }
 body.easy-read button#diagnostics { color:#000000; background:#ffffff; border:2px solid #000000; }
 body.easy-read .msg code { color:#000000; border-bottom:1px solid #000000; }
@@ -405,6 +407,24 @@ const SCRIPT = `
   function post(type, payload) {
     if (vscode) { vscode.postMessage(Object.assign({ type: type }, payload || {})); }
   }
+  function showMinding(kind) {
+    var el = document.getElementById('aiMinding');
+    if (!el) { return; }
+    var select = document.getElementById('modelSelect');
+    var model = (select && select.value) || modelName || '';
+    var active = modelActive === true;
+    var target = active
+      ? 'sending to local loopback model (' + model + ') only'
+      : 'using local offline answer only (no model request)';
+    if (!kind) {
+      el.textContent = 'AI reminder: review before sending. ' + (active ? 'Your text is sent' : 'If the local model is enabled, your text is sent')
+        + ' to the selected loopback model only; never include secrets/credentials.';
+      return;
+    }
+    var action = kind === 'explain' ? 'Explaining'
+      : (kind === 'code' ? 'Continuing code' : 'Sending');
+    el.textContent = 'AI reminder: ' + action + ' — ' + target + '. Do not include secrets/credentials; verify output before use.';
+  }
   function scanSecrets(text) {
     var value = String(text == null ? '' : text).slice(0, 20000);
     var labels = [];
@@ -435,7 +455,12 @@ const SCRIPT = `
       allow.addEventListener('click', function () {
         var action = pendingAction;
         hideSecretGuard();
-        if (action) { post(action.type, Object.assign({}, action.payload, { allowSecrets: true })); }
+        if (action) {
+          if (action.type === 'send') { showMinding('send'); }
+          else if (action.type === 'explain') { showMinding('explain'); }
+          else if (action.type === 'continueCode') { showMinding('code'); }
+          post(action.type, Object.assign({}, action.payload, { allowSecrets: true }));
+        }
       });
     }
     var cancel = document.getElementById('secretCancel');
@@ -449,6 +474,9 @@ const SCRIPT = `
       return;
     }
     hideSecretGuard();
+    if (type === 'explain' || type === 'continueCode') {
+      showMinding(type === 'continueCode' ? 'code' : 'explain');
+    }
     post(type, payload);
   }
   function renderModelStatus(status) {
@@ -1012,6 +1040,7 @@ const SCRIPT = `
         ? 'Send this input to the selected installed model for a long, detailed explanation'
         : 'Explain pasted code or an error offline; enable the installed model for a long model explanation';
     }
+    showMinding();
   }
   function renderTopics() {
     document.getElementById('topics').innerHTML = topics.map(function (item) {
@@ -1063,6 +1092,7 @@ const SCRIPT = `
       return;
     }
     hideSecretGuard();
+    showMinding('send');
     add('user', message, '', []);
     input.value = '';
     setContinue(false);
@@ -1357,6 +1387,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '</div>',
         '<div id="lockedBar" class="locked-bar" role="status"><span class="note">🔒 This conversation is locked. New messages are disabled; unlock to resume.</span><button id="unlockHere" class="secondary">Unlock conversation</button></div>',
         '<div id="secretGuard" class="secret-guard" role="alert"></div>',
+        '<div id="aiMinding" class="note" role="status">AI reminder: review before sending. If the local model is enabled, your text is sent to the selected loopback model only; never include secrets/credentials.</div>',
         '<div class="presets" id="presets" aria-label="Local prompt presets"></div>',
         '<div class="composer">',
         '<textarea id="prompt" placeholder="Ask a question, or type a code comment like: // php code echo hello word with reverse engnier  |  # python code function connect to database"></textarea>',

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.22
+
+- **AI reminder on send:** the composer now displays a visible `AI reminder`
+  status banner that updates when Send, Explain, or Continue code is clicked —
+  stating whether the request goes to the selected local loopback model or uses
+  the labelled offline answer, and reminding not to include secrets/credentials.
+  The banner also refreshes when the model toggle changes and is covered by
+  webview tests.
+
 ## 0.1.21
 
 - **Fix:** `Enable installed model` no longer throws a `config is not defined`

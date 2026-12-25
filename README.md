@@ -195,6 +195,9 @@ Constraints hints to a request.
   `DB_HOST/DB_USER/DB_PASS`, PHP explain, Python file read, Bash read-only,
   SQL parameterized, JS unit test). Clicking a preset only fills the composer;
   it never sends or enables the model.
+- **AI reminder:** a status banner above the composer reminds you before/while
+  sending that input goes only to the selected loopback model (when enabled) or
+  stays offline, and that secrets/credentials must not be included.
 - **Diagnostics:** the header **Diagnostics** button (or
   `AI Chat: Show AI Chat Diagnostics`) displays loopback readiness, sanitized
   last error, last latency, effective settings/timeouts and local history

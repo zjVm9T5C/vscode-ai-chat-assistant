@@ -31,16 +31,56 @@ test('webview includes readiness, presets, guard and explicit action controls', 
         false
     );
     for (const id of ['modelStatus', 'diagnostics', 'diagnosticsBox', 'warmModel',
-        'presets', 'secretGuard', 'modelProgress']) {
+        'presets', 'secretGuard', 'modelProgress', 'aiMinding']) {
         assert.ok(html.includes('id="' + id + '"'), 'missing ' + id);
     }
-    assert.match(extractScript(html), /Wrap as code block/);
+    const script = extractScript(html);
+    assert.match(script, /showMinding\(/);
+    assert.match(script, /AI reminder: review before sending/);
+    assert.match(script, /AI reminder: ' \+ action/);
+    assert.match(script, /Sending/);
+    assert.match(script, /Explaining/);
+    assert.match(script, /Continuing code/);
+    assert.match(script, /Wrap as code block/);
     assert.match(extractScript(html), /Show formatted reply/);
     assert.match(html, /lastLatencyMs/);
     assert.match(html, /useFastModel/);
     assert.match(html, /Insert at cursor/);
     assert.match(html, /Replace selection/);
     assert.match(html, /PHP DB \(placeholders\)/);
+});
+
+test('AI minding reminder reflects target and action at send time', () => {
+    const html = renderChatHtml(
+        { modelActive: true, modelName: 'test-model', modelOptions: [], featureFlags: {} },
+        'csp',
+        { activeId: '', chats: [] },
+        false
+    );
+    const script = extractScript(html);
+    const start = script.indexOf('  function showMinding(kind)');
+    const end = script.indexOf('  function renderModelStatus(', start);
+    assert.ok(start > 0 && end > start);
+    const snippet = script.slice(start, end);
+    const el = { textContent: '' };
+    const document = { getElementById: (id) => id === 'aiMinding' ? el : null };
+    const fn = new Function('document', 'modelActive', 'modelName', snippet
+        + '\nreturn showMinding;')(document, true, 'test-model');
+    fn('send');
+    assert.match(el.textContent, /AI reminder: Sending/);
+    assert.match(el.textContent, /loopback model \(test-model\) only/);
+    assert.match(el.textContent, /secrets\/credentials/);
+    fn('explain');
+    assert.match(el.textContent, /AI reminder: Explaining/);
+    fn('code');
+    assert.match(el.textContent, /AI reminder: Continuing code/);
+    fn();
+    assert.match(el.textContent, /review before sending/);
+
+    const offlineFn = new Function('document', 'modelActive', 'modelName', snippet
+        + '\nreturn showMinding;')(document, false, 'test-model');
+    offlineFn('send');
+    assert.match(el.textContent, /local offline answer only \(no model request\)/);
 });
 
 test('embedded initial state escapes HTML-sensitive characters', () => {
