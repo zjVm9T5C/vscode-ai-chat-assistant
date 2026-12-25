@@ -43,6 +43,10 @@ test('webview includes readiness, presets, guard and explicit action controls', 
     assert.match(script, /Continuing code/);
     assert.match(script, /Wrap as code block/);
     assert.match(extractScript(html), /Show formatted reply/);
+    assert.match(script, /function shellRiskReport/);
+    assert.match(html, /\.shell-risk/);
+    assert.equal(script.includes('explain-more'), false);
+    assert.equal(script.includes('Explain more'), false);
     assert.match(html, /lastLatencyMs/);
     assert.match(html, /useFastModel/);
     assert.match(html, /Insert at cursor/);

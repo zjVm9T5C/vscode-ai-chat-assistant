@@ -64,6 +64,15 @@ button.insert, button.replace, button.msg-action, button.model-action,
 button.wrap-code { margin-top:7px; font-size:14px; padding:6px 10px;
   border-color: var(--vscode-panel-border, #5a6685); color: var(--vscode-foreground, #e6edf7);
   background: transparent; }
+.shell-risk { padding:6px 8px; font-size:13px;
+  border-top:1px solid var(--vscode-panel-border, #5a6685);
+  background: var(--vscode-editorWidget-background, #18213a); }
+.risk-chip { display:inline-block; margin:2px 5px 2px 0; padding:1px 6px; border-radius:3px; font-size:12px;
+  border:1px solid var(--vscode-editorWarning-foreground, #d29922);
+  color: var(--vscode-editorWarning-foreground, #d29922); }
+.risk-high { border-color: var(--vscode-errorForeground, #f48771);
+  color: var(--vscode-errorForeground, #f48771); }
+.shell-risk ul { margin:4px 0 0 18px; padding:0; }
 .code-block { margin:7px 0; border:1px solid var(--vscode-panel-border, #5a6685);
   border-radius:3px; overflow:hidden; }
 .code-meta { display:flex; gap:8px; flex-wrap:wrap; align-items:center;
@@ -258,7 +267,8 @@ body.easy-read .slide-progress { border:2px solid #000000; background:#ffffff; }
 body.easy-read .slide-progress > span { background:#000000; }
 body.easy-read .msg pre, body.easy-read .code-block, body.easy-read .code-meta,
 body.easy-read .diagnostics, body.easy-read #aiMinding { color:#000000; background:#f2f2f2; border:1px solid #000000; }
-body.easy-read .code-lang, body.easy-read .code-badge { color:#000000; border:1px solid #000000; }
+body.easy-read .code-lang, body.easy-read .code-badge,
+body.easy-read .shell-risk, body.easy-read .risk-chip, body.easy-read .risk-high { color:#000000; border:1px solid #000000; }
 body.easy-read button#diagnostics { color:#000000; background:#ffffff; border:2px solid #000000; }
 body.easy-read .msg code { color:#000000; border-bottom:1px solid #000000; }
 body.easy-read .msg.assistant .who { font-style:normal; }
@@ -362,13 +372,89 @@ const SCRIPT = `
     }
     return false;
   }
+  // Static, read-only shell risk inspector. Never executes or modifies anything;
+  // it only highlights risky-looking lines and suggests safe read-only checks.
+  var SHELL_RULES = [
+    { label: 'destructive delete (rm -rf)', severity: 'high',
+      re: /\\brm\\s+-[a-z]*[rf][a-z]*\\s+.*(?:(\\/|\\~|\\*|\\$HOME|\\.))/i,
+      tip: 'Verify the exact target path first; avoid broad recursive deletes.' },
+    { label: 'nftables reload (Salt owns firewall)', severity: 'high',
+      re: /systemctl\\s+(?:reload|restart)\\s+nftables/i,
+      tip: 'Do not manually reload nftables; let Salt manage firewall rules.' },
+    { label: 'manual clamd restart (host rule)', severity: 'high',
+      re: /systemctl\\s+restart\\s+clamd/i,
+      tip: 'Host rule: do not restart clamd manually.' },
+    { label: 'GRUB password change (host rule)', severity: 'high',
+      re: /grub[^\\n]*password|set\\s+superusers/i,
+      tip: 'Host rule: no GRUB password.' },
+    { label: 'SSH config edit (Salt owns hardening)', severity: 'high',
+      re: /sshd_config|zz-temp-password/i,
+      tip: 'SSH hardening is Salt-managed; do not edit fragments directly.' },
+    { label: 'remote code piped to shell', severity: 'high',
+      re: /(?:curl|wget)[^\\n|]*\\|\\s*(?:sudo\\s+)?(?:ba|z|k)?sh\\b/i,
+      tip: 'Inspect the downloaded script before deciding; never auto-run it.' },
+    { label: 'system path write / permission widening', severity: 'high',
+      re: /(?:>|>>|\\btee\\b)[^\\n]*\\/etc\\/|\\bchmod\\s+777\\b|\\bchown\\s+root\\b/i,
+      tip: 'Writes to /etc or world-writable modes need explicit review.' },
+    { label: 'disk / raw device operation', severity: 'high',
+      re: /\\b(?:dd\\s+if=|mkfs|wipefs|fdisk|parted)\\b/i,
+      tip: 'Destructive disk operations must be checked against host evidence.' },
+    { label: 'privilege escalation (sudo)', severity: 'medium',
+      re: /\\bsudo\\b/i,
+      tip: 'Confirm the command and target; run only after review.' },
+    { label: 'cluster / infrastructure mutation', severity: 'medium',
+      re: /\\b(?:kubectl\\s+(?:apply|delete|edit|patch|rollout)|pulumi\\s+up)\\b/i,
+      tip: 'Prefer read-only checks and preview/dry-run first.' },
+    { label: 'global git identity change', severity: 'medium',
+      re: /git\\s+config\\s+--global/i,
+      tip: 'Avoid global git identity; use per-commit -c user.name/-c user.email.' }
+  ];
+  function shellRiskReport(code) {
+    var text = String(code || '').slice(0, 4000);
+    var items = [];
+    var seen = Object.create(null);
+    for (var i = 0; i < SHELL_RULES.length; i += 1) {
+      var rule = SHELL_RULES[i];
+      if (rule.re.test(text) && !seen[rule.label]) {
+        seen[rule.label] = true;
+        items.push({ label: rule.label, severity: rule.severity, tip: rule.tip });
+      }
+      if (items.length >= 6) { break; }
+    }
+    var checklist = ['Display-only analysis; never auto-run.'];
+    if (items.some(function (item) { return item.severity === 'high'; })) {
+      checklist.push('High-risk pattern detected — verify against host evidence before acting.');
+    }
+    if (/\b(?:pulumi|kubectl|salt-call|dnf|systemctl)\b/i.test(text)) {
+      checklist.push('Prefer dry-run / preview: pulumi preview, kubectl --dry-run=client, salt-call test=True.');
+    }
+    items.forEach(function (item) { checklist.push(item.tip); });
+    checklist = checklist.slice(0, 5);
+    return { flagged: items.length > 0, items: items, checklist: checklist };
+  }
   function formatCodeFence(info, code) {
     var lang = codeLanguage(info);
-    var badge = shellSnippet(lang, code)
+    var isShell = shellSnippet(lang, code);
+    var badge = isShell
       ? '<span class="code-badge">SHELL — review / dry-run first (never auto-run)</span>'
       : '';
+    var riskHtml = '';
+    if (isShell) {
+      var report = shellRiskReport(code);
+      if (report.flagged) {
+        var chips = report.items.map(function (item) {
+          return '<span class="risk-chip' + (item.severity === 'high' ? ' risk-high' : '')
+            + '">' + esc(item.severity.toUpperCase() + ': ' + item.label) + '</span>';
+        }).join('');
+        var list = report.checklist.map(function (line) {
+          return '<li>' + esc(line) + '</li>';
+        }).join('');
+        riskHtml = '<div class="shell-risk"><div>' + chips + '</div><ul>' + list + '</ul></div>';
+      }
+    }
     return '<div class="code-block"><div class="code-meta"><span class="code-lang">' +
-      esc(lang) + '</span>' + badge + '</div><pre><code>' + code.trim() + '</code></pre></div>';
+      esc(lang) + '</span>' + badge + '</div><pre><code>' + code.trim() + '</code></pre>' +
+      riskHtml + '</div>';
   }
   function formatText(value, wrapAsCode) {
     var raw = String(value == null ? '' : value);

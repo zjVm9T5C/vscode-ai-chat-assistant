@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.23
+
+- **Shell Block Risk Inspector (no new buttons):** shell code fences now include
+  a static, read-only risk analysis with severity chips (`HIGH`/`MEDIUM`) and a
+  short read-only checklist. Detects destructive deletes, manual `nftables`
+  reload / `clamd` restart / GRUB password / SSH-fragment edits (host rules),
+  remote code piped to shell, `/etc` writes, disk operations, `sudo`, cluster
+  mutations and global git identity changes. Display-only; never runs commands
+  or changes history. No "Explain more" button was added.
+
 ## 0.1.22
 
 - **AI reminder on send:** the composer now displays a visible `AI reminder`

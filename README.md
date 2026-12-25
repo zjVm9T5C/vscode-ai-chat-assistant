@@ -178,7 +178,10 @@ Constraints hints to a request.
   request is in flight; switching, clearing or deleting a chat, changing the
   selected model, or disabling the model also aborts the active request.
 - **Copy code & code labels:** fenced code blocks show a language label, and
-  shell snippets get a `SHELL — review / dry-run first (never auto-run)` badge.
+  shell snippets get a `SHELL — review / dry-run first (never auto-run)` badge
+  plus a static, read-only risk inspector (severity chips and a dry-run checklist
+  for `sudo`, `rm -rf`, host-rule violations, `/etc` writes, piped remote code,
+  etc.). It never executes or modifies anything.
   Messages with a fenced block get a **Copy code** button that copies the first
   code block to the clipboard (no file edits); assistant messages also have a
   display-only **Wrap as code block** / **Show formatted reply** toggle.
