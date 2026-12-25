@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.21
+
+- **Fix:** `Enable installed model` no longer throws a `config is not defined`
+  ReferenceError when posting the enable confirmation notice (regression test
+  added). Verified end-to-end against a loopback Express-style mock Ollama API
+  (tags/ps/generate, warm, chat, explain, code continue, cancel, secret guard,
+  diagnostics, editor insert) with no real model load/download.
+
 ## 0.1.20
 
 - **Code message UX:** fenced code blocks now render a language label

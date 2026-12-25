@@ -926,6 +926,7 @@ async function setModelEnabled(enabled) {
     const target = vscode.ConfigurationTarget ? vscode.ConfigurationTarget.Global : undefined;
     await settings.update('adapter.enabled', value, target);
     await loadSnapshot();
+    const config = adapterOptions();
     // Disabling the model invalidates any pending request or continuation.
     if (!value) {
         cancelModelRequest(false);
@@ -936,7 +937,6 @@ async function setModelEnabled(enabled) {
     // held up by a cold load, and the notice tells the owner when it is ready.
     if (value) {
         const panel = currentPanel;
-        const config = adapterOptions();
         warmModel({ host: config.host, port: config.port, model: config.model }).then(() => {
             if (panel) {
                 panel.webview.postMessage({

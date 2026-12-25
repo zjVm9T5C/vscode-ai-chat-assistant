@@ -81,7 +81,7 @@ function makeMockVscode() {
 function loadExtensionWithMock(mock, adapterStub) {
     const extensionPath = require.resolve('../extension.js');
     for (const key of Object.keys(require.cache)) {
-        if (key === extensionPath || key.includes('/ai-chat-assistant/')) {
+        if (key === extensionPath || key.startsWith(require('node:path').dirname(extensionPath) + '/')) {
             delete require.cache[key];
         }
     }
@@ -326,6 +326,39 @@ test('diagnostics report is local, sanitized and command-accessible', async () =
         assert.ok(diag, 'aiChat.diagnostics command should post a diagnostics report');
         assert.equal(diag.report.schema, 'ai-chat-diagnostics/v1');
     } finally {
+        ext.deactivate();
+    }
+});
+
+test('toggleModel enable posts labelled notice without config ReferenceError (regression)', async () => {
+    const mock = makeMockVscode();
+    mock.settings['adapter.enabled'] = false;
+    const realAdapter = require('../adapter.js');
+    const stub = Object.assign({}, realAdapter, {
+        warmModel: async () => true,
+        getModelStatus: async () => ({ reachable: true, installed: true, resident: true, error: null, model: 'test-model', host: '127.0.0.1', port: 11434, checkedAt: new Date().toISOString(), expiresAt: null, sizeBytes: null, schema: 'ai-chat-model-status/v1' })
+    });
+    const ext = loadExtensionWithMock(mock, stub);
+    const context = { subscriptions: [], globalState: mock.globalState };
+    ext.activate(context);
+    ext.openPanel(context);
+    await mock.getPanel().webview.handler({ type: 'ready' });
+    try {
+        const before = mock.posted.length;
+        await mock.getPanel().webview.handler({ type: 'toggleModel', enabled: true });
+        assert.equal(mock.settings['adapter.enabled'], true);
+        const posted = mock.posted.slice(before);
+        assert.ok(posted.some((m) => /LOCAL MODEL — loopback only/.test(String(m.label || ''))),
+            'enable should post loopback-only notice');
+        assert.ok(posted.some((m) => String(m.answer || '').includes('Installed loopback model enabled')),
+            'enable notice should mention enabled model');
+        const n2 = mock.posted.length;
+        await mock.getPanel().webview.handler({ type: 'toggleModel', enabled: false });
+        assert.equal(mock.settings['adapter.enabled'], false);
+        assert.ok(mock.posted.slice(n2).some((m) => /OFFLINE SAMPLE/.test(String(m.label || ''))),
+            'disable should restore offline label');
+    } finally {
+        ext.__reset();
         ext.deactivate();
     }
 });
