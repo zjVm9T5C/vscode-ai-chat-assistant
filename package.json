@@ -2,7 +2,7 @@
   "name": "ai-chat-assistant",
   "displayName": "AI Chat Assistant (Local / Offline)",
   "description": "Local chat with clearly-labelled offline answers about Kubernetes state and programming languages, plus a Get Hints guide for adding Goal/Environment/Preference/Constraints context. JSON-driven feature auto-config; optional loopback-only adapter; no tokens.",
-  "version": "0.1.23",
+  "version": "0.1.24",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -39,7 +39,11 @@
     "onCommand:aiChat.continueCodeSelection",
     "onCommand:aichat.continueCodeSelection",
     "onCommand:aiChat.diagnostics",
-    "onCommand:aichat.diagnostics"
+    "onCommand:aichat.diagnostics",
+    "onCommand:aiChat.exportCapsule",
+    "onCommand:aichat.exportCapsule",
+    "onCommand:aiChat.importCapsule",
+    "onCommand:aichat.importCapsule"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -124,6 +128,26 @@
       {
         "command": "aichat.diagnostics",
         "title": "Show AI Chat Diagnostics (lowercase alias)",
+        "category": "AI Chat"
+      },
+      {
+        "command": "aiChat.exportCapsule",
+        "title": "Export AI Chat Capsule (checksummed JSON)",
+        "category": "AI Chat"
+      },
+      {
+        "command": "aichat.exportCapsule",
+        "title": "Export AI Chat Capsule (lowercase alias)",
+        "category": "AI Chat"
+      },
+      {
+        "command": "aiChat.importCapsule",
+        "title": "Import AI Chat Capsule (checksummed JSON)",
+        "category": "AI Chat"
+      },
+      {
+        "command": "aichat.importCapsule",
+        "title": "Import AI Chat Capsule (lowercase alias)",
         "category": "AI Chat"
       }
     ],

@@ -1,6 +1,7 @@
 'use strict';
 
 const vscode = require('vscode');
+const crypto = require('node:crypto');
 const {
     createSampleSnapshot, offlineReply, developerExplain, hintsDocumentText,
     chatDocumentText, HINTS_LABEL, CHAT_EXPORT_LABEL, TOPICS, TOPIC_LABEL, REPLY_SCHEMA
@@ -1251,6 +1252,117 @@ async function getHints() {
     return document;
 }
 
+const CAPSULE_SCHEMA = 'ai-chat-capsule/v1';
+const CAPSULE_LIMITS = Object.freeze({
+    maxBytes: 512 * 1024,
+    maxMessages: HISTORY_LIMITS.maxMessages,
+    maxMessageChars: HISTORY_LIMITS.maxMessageChars
+});
+
+function capsuleAppMeta() {
+    let version = '0.0.0';
+    try {
+        version = String(require('./package.json').version || version);
+    } catch (_e) {
+        // local metadata only; no host details
+    }
+    return { name: 'ai-chat-assistant', version: version };
+}
+
+function canonicalCapsulePayload(payload) {
+    return JSON.stringify(payload);
+}
+
+function sha256Hex(text) {
+    return crypto.createHash('sha256').update(String(text), 'utf8').digest('hex');
+}
+
+function chatSecretScanText(chat) {
+    if (!chat || typeof chat !== 'object') { return ''; }
+    const parts = [chat.title || ''];
+    const messages = Array.isArray(chat.messages) ? chat.messages : [];
+    for (let i = 0; i < messages.length; i += 1) {
+        const msg = messages[i] || {};
+        parts.push(String(msg.text || ''));
+        parts.push(String(msg.label || ''));
+        if (Array.isArray(msg.hints)) { parts.push(msg.hints.join('\n')); }
+    }
+    return parts.join('\n');
+}
+
+function buildChatCapsule(chat) {
+    const normalized = normalizeChat(chat);
+    if (!normalized) { return null; }
+    const payload = {
+        schema: CAPSULE_SCHEMA,
+        exportedAt: nowIso(),
+        app: capsuleAppMeta(),
+        chat: {
+            id: normalized.id,
+            title: normalized.title,
+            createdAt: normalized.createdAt,
+            updatedAt: normalized.updatedAt,
+            is_slide: normalized.is_slide === true,
+            locked: normalized.locked === true,
+            messages: normalized.messages.map((message) => ({
+                role: message.role,
+                text: message.text,
+                label: message.label,
+                hints: message.hints.slice(),
+                at: message.at
+            }))
+        }
+    };
+    const checksum = sha256Hex(canonicalCapsulePayload(payload));
+    return Object.assign({}, payload, { checksum: checksum });
+}
+
+function parseChatCapsule(text) {
+    const rawText = String(text == null ? '' : text);
+    if (Buffer.byteLength(rawText, 'utf8') > CAPSULE_LIMITS.maxBytes) {
+        throw new Error('capsule is too large');
+    }
+    let parsed;
+    try {
+        parsed = JSON.parse(rawText);
+    } catch (_e) {
+        throw new Error('capsule is not valid JSON');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('capsule format is invalid');
+    }
+    if (parsed.schema !== CAPSULE_SCHEMA) {
+        throw new Error('capsule schema is unsupported');
+    }
+    const checksum = asText(parsed.checksum, 128);
+    if (!/^[a-f0-9]{64}$/i.test(checksum)) {
+        throw new Error('capsule checksum is missing or invalid');
+    }
+    const payload = {
+        schema: CAPSULE_SCHEMA,
+        exportedAt: asText(parsed.exportedAt, 40),
+        app: parsed.app && typeof parsed.app === 'object' && !Array.isArray(parsed.app)
+            ? {
+                name: asText(parsed.app.name, 80),
+                version: asText(parsed.app.version, 40)
+            }
+            : { name: '', version: '' },
+        chat: parsed.chat
+    };
+    const expected = sha256Hex(canonicalCapsulePayload(payload));
+    if (expected !== String(checksum).toLowerCase()) {
+        throw new Error('capsule checksum does not match');
+    }
+    const normalized = normalizeChat(payload.chat);
+    if (!normalized || !Array.isArray(normalized.messages)) {
+        throw new Error('capsule chat is invalid');
+    }
+    if (normalized.messages.length > CAPSULE_LIMITS.maxMessages) {
+        normalized.messages = normalized.messages.slice(-CAPSULE_LIMITS.maxMessages);
+    }
+    return { schema: CAPSULE_SCHEMA, checksum: String(checksum).toLowerCase(), chat: normalized };
+}
+
 // Opens the requested (or active) locally stored chat as a labelled untitled
 // Markdown document. chatDocumentText() is a pure data function: no file write,
 // no model call, no token or credential read.
@@ -1270,6 +1382,142 @@ async function exportChat(id) {
         });
     }
     return document;
+}
+
+async function exportChatCapsule(id) {
+    ensureHistory(extensionContext);
+    const requested = asText(id, 80);
+    const chat = requested
+        ? history.chats.find((item) => item.id === requested) || null
+        : activeChat();
+    if (!chat) {
+        postToPanel({ type: 'notice', answer: 'No chat is available to export as a capsule.', label: 'CHAT CAPSULE', hints: [] });
+        return null;
+    }
+    const scan = scanForSecrets(chatSecretScanText(chat));
+    if (scan.flagged) {
+        postToPanel({
+            type: 'notice',
+            answer: 'Capsule export blocked: possible credential detected (' + scan.labels.join(', ')
+                + '). Remove secrets before exporting. Nothing was written.',
+            label: 'CHAT CAPSULE — blocked by secret guard',
+            hints: ['Use placeholders such as DB_HOST/DB_USER/DB_PASS.', 'Export only after removing credentials.']
+        });
+        return null;
+    }
+    const capsule = buildChatCapsule(chat);
+    if (!capsule) {
+        postToPanel({ type: 'notice', answer: 'Could not build a chat capsule.', label: 'CHAT CAPSULE', hints: [] });
+        return null;
+    }
+    const json = JSON.stringify(capsule, null, 2) + '\n';
+    const bytes = Buffer.byteLength(json, 'utf8');
+    if (bytes > CAPSULE_LIMITS.maxBytes) {
+        postToPanel({ type: 'notice', answer: 'Capsule export blocked: chat is too large for the safety size limit.', label: 'CHAT CAPSULE', hints: [] });
+        return null;
+    }
+    const defaultName = 'ai-chat-capsule-' + asText(chat.title, 40).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) + '.json';
+    const target = await vscode.window.showSaveDialog({
+        defaultUri: vscode.Uri.file(defaultName || 'ai-chat-capsule.json'),
+        filters: { 'AI Chat Capsule': ['json'] },
+        saveLabel: 'Export Chat Capsule'
+    });
+    if (!target) { return null; }
+    await vscode.workspace.fs.writeFile(target, Buffer.from(json, 'utf8'));
+    postToPanel({
+        type: 'notice',
+        answer: 'Chat capsule exported locally with SHA-256 checksum (' + capsule.checksum.slice(0, 12) + '…). '
+            + 'The file contains chat text only; review it before sharing. Import requires explicit confirmation.',
+        label: 'CHAT CAPSULE — exported',
+        hints: ['Stored locally only.', 'No credentials, tokens, or model output metadata beyond chat text are added.']
+    });
+    return { uri: target, checksum: capsule.checksum };
+}
+
+async function importChatCapsule() {
+    ensureHistory(extensionContext);
+    const picks = await vscode.window.showOpenDialog({
+        canSelectFiles: true,
+        canSelectFolders: false,
+        canSelectMany: false,
+        filters: { 'AI Chat Capsule': ['json'] },
+        openLabel: 'Import Chat Capsule'
+    });
+    if (!picks || !picks.length) { return null; }
+    const uri = picks[0];
+    let stat;
+    try {
+        stat = await vscode.workspace.fs.stat(uri);
+    } catch (_e) {
+        postToPanel({ type: 'notice', answer: 'Could not read the selected capsule file.', label: 'CHAT CAPSULE', hints: [] });
+        return null;
+    }
+    if (stat && typeof stat.size === 'number' && stat.size > CAPSULE_LIMITS.maxBytes) {
+        postToPanel({ type: 'notice', answer: 'Capsule import blocked: file exceeds the safety size limit.', label: 'CHAT CAPSULE', hints: [] });
+        return null;
+    }
+    let raw;
+    try {
+        raw = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
+    } catch (_e) {
+        postToPanel({ type: 'notice', answer: 'Could not read the selected capsule file.', label: 'CHAT CAPSULE', hints: [] });
+        return null;
+    }
+    if (Buffer.byteLength(raw, 'utf8') > CAPSULE_LIMITS.maxBytes) {
+        postToPanel({ type: 'notice', answer: 'Capsule import blocked: file exceeds the safety size limit.', label: 'CHAT CAPSULE', hints: [] });
+        return null;
+    }
+    let capsule;
+    try {
+        capsule = parseChatCapsule(raw);
+    } catch (error) {
+        const reason = error && error.message ? String(error.message) : 'invalid capsule';
+        postToPanel({
+            type: 'notice',
+            answer: 'Capsule import blocked: ' + reason + '.',
+            label: 'CHAT CAPSULE — invalid',
+            hints: ['Only checksummed ai-chat-capsule/v1 files are accepted.']
+        });
+        return null;
+    }
+    const scan = scanForSecrets(chatSecretScanText(capsule.chat));
+    if (scan.flagged) {
+        postToPanel({
+            type: 'notice',
+            answer: 'Capsule import blocked: possible credential detected (' + scan.labels.join(', ')
+                + '). Remove secrets from the capsule before importing.',
+            label: 'CHAT CAPSULE — blocked by secret guard',
+            hints: []
+        });
+        return null;
+    }
+    const title = asText(capsule.chat.title, 80) || 'Imported chat';
+    const count = Array.isArray(capsule.chat.messages) ? capsule.chat.messages.length : 0;
+    const choice = await vscode.window.showWarningMessage(
+        'Import chat capsule "' + title + '" (' + count + ' messages) into local VS Code history? The capsule checksum was verified.',
+        { modal: true },
+        'Import'
+    );
+    if (choice !== 'Import') { return null; }
+    const chat = normalizeChat(capsule.chat);
+    chat.id = newChatId();
+    chat.title = asText(title, 72) + ' (imported)';
+    chat.updatedAt = nowIso();
+    history.chats.push(chat);
+    if (history.chats.length > HISTORY_LIMITS.maxChats) {
+        history.chats = history.chats.slice(-HISTORY_LIMITS.maxChats);
+    }
+    history.activeId = chat.id;
+    cancelContinue();
+    await saveHistory();
+    postHistory();
+    postToPanel({
+        type: 'notice',
+        answer: 'Chat capsule imported into local history as "' + chat.title + '". Checksum verified; no network or model call was used.',
+        label: 'CHAT CAPSULE — imported',
+        hints: []
+    });
+    return chat;
 }
 
 // Topic chips are labelled offline reference answers. They are recorded in the
@@ -1538,6 +1786,10 @@ function openPanel(context) {
             await renameChat(message.id, message.title);
         } else if (message.type === 'exportChat') {
             await exportChat(message.id);
+        } else if (message.type === 'exportChatCapsule') {
+            await exportChatCapsule(message.id);
+        } else if (message.type === 'importChatCapsule') {
+            await importChatCapsule();
         } else if (message.type === 'clearChat') {
             await clearChat();
         } else if (message.type === 'toggleLock') {
@@ -1630,6 +1882,12 @@ function activate(context) {
         vscode.commands.registerCommand('aichat.open', () => openPanel(context)),
         vscode.commands.registerCommand('aichat.getHints', () => getHints()),
         vscode.commands.registerCommand('aichat.autoConfig', () => autoConfigure()),
+        vscode.commands.registerCommand('aiChat.exportCapsule', () => exportChatCapsule()),
+        vscode.commands.registerCommand('aichat.exportCapsule', () =>
+            vscode.commands.executeCommand('aiChat.exportCapsule')),
+        vscode.commands.registerCommand('aiChat.importCapsule', () => importChatCapsule()),
+        vscode.commands.registerCommand('aichat.importCapsule', () =>
+            vscode.commands.executeCommand('aiChat.importCapsule')),
         vscode.commands.registerCommand('aiChat.diagnostics', () => showDiagnostics()),
         vscode.commands.registerCommand('aichat.diagnostics', () =>
             vscode.commands.executeCommand('aiChat.diagnostics')),
@@ -1709,6 +1967,10 @@ module.exports = {
     deleteChat,
     renameChat,
     exportChat,
+    exportChatCapsule,
+    importChatCapsule,
+    buildChatCapsule,
+    parseChatCapsule,
     clearChat,
     setLocked,
     toggleLocked,

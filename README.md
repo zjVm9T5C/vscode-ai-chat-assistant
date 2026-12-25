@@ -201,6 +201,12 @@ Constraints hints to a request.
 - **AI reminder:** a status banner above the composer reminds you before/while
   sending that input goes only to the selected loopback model (when enabled) or
   stays offline, and that secrets/credentials must not be included.
+- **Context Capsule:** export one chat as a checksummed `ai-chat-capsule/v1`
+  JSON file (`⇩` in the chat list, or `AI Chat: Export AI Chat Capsule`), and
+  import it back with **Import** (or `AI Chat: Import AI Chat Capsule`) after
+  explicit confirmation. Capsules are size-capped and blocked by the secret
+  guard if credential-like text is present; imports always create a new chat
+  and never overwrite existing history. Everything stays local.
 - **Diagnostics:** the header **Diagnostics** button (or
   `AI Chat: Show AI Chat Diagnostics`) displays loopback readiness, sanitized
   last error, last latency, effective settings/timeouts and local history

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.24
+
+- **Context Capsule (checksummed single-chat export/import):** each chat in the
+  history list now has a `⇩` button to export a `ai-chat-capsule/v1` JSON file
+  via VS Code's Save dialog; the header **Import** button imports a capsule via
+  the Open dialog with an explicit modal confirmation. Capsules carry a SHA-256
+  checksum over their canonical payload plus the chat's Markdown text, are
+  capped at 512 KiB, and are blocked by the existing secret guard on both export
+  and import (label-only warnings; no redaction helper added to
+  `secret-guard.js`). Imports always create a new chat; existing history is
+  never overwritten. No network, file discovery, model calls or credential
+  reads.
+
 ## 0.1.23
 
 - **Shell Block Risk Inspector (no new buttons):** shell code fences now include

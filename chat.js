@@ -1064,6 +1064,8 @@ const SCRIPT = `
           '" aria-label="Rename chat" title="Rename chat">✎</button>' +
         '<button class="icon" data-export="' + esc(chat.id) +
           '" aria-label="Open chat as Markdown" title="Open as untitled Markdown">MD</button>' +
+        '<button class="icon" data-export-capsule="' + esc(chat.id) +
+          '" aria-label="Export chat capsule" title="Export checksummed chat capsule (JSON)">⇩</button>' +
         '<button class="icon" data-lock="' + esc(chat.id) +
           '" aria-label="' + (isLocked ? 'Unlock conversation' : 'Lock conversation') +
           '" title="' + (isLocked ? 'Unlock conversation' : 'Lock conversation (read only)') +
@@ -1094,6 +1096,11 @@ const SCRIPT = `
     Array.prototype.forEach.call(list.querySelectorAll('button[data-export]'), function (button) {
       button.addEventListener('click', function () {
         post('exportChat', { id: button.getAttribute('data-export') });
+      });
+    });
+    Array.prototype.forEach.call(list.querySelectorAll('button[data-export-capsule]'), function (button) {
+      button.addEventListener('click', function () {
+        post('exportChatCapsule', { id: button.getAttribute('data-export-capsule') });
       });
     });
     Array.prototype.forEach.call(list.querySelectorAll('button[data-lock]'), function (button) {
@@ -1264,6 +1271,10 @@ const SCRIPT = `
   document.getElementById('newChat').addEventListener('click', function () {
     setContinue(false);
     post('newChat');
+  });
+  document.getElementById('importCapsule').addEventListener('click', function () {
+    setContinue(false);
+    post('importChatCapsule');
   });
   document.getElementById('chatSearch').addEventListener('input', function (event) {
     historySearch = event.target.value || '';
@@ -1451,7 +1462,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '</aside>',
         '<div class="workspace">',
         '<aside class="history-panel">',
-        '<div class="history-head"><h2>CHAT HISTORY</h2><button id="newChat" title="Start a new chat">+ New chat</button></div>',
+        '<div class="history-head"><h2>CHAT HISTORY</h2><span class="chat-actions"><button id="importCapsule" class="secondary" title="Import a checksummed chat capsule JSON (local file, explicit confirmation)">Import</button><button id="newChat" title="Start a new chat">+ New chat</button></span></div>',
         '<input id="chatSearch" class="history-search" type="search" placeholder="Search chats or answers…" aria-label="Search local chats" autocomplete="off">',
         '<div id="historyCount" class="history-note" aria-live="polite"></div>',
         '<div id="historyList"></div>',
