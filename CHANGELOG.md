@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.25
+
+- **Import capsule JSON directly in chat:** pasting `ai-chat-capsule/v1` JSON
+  into the composer and clicking **Send** (or clicking **Import JSON** in the
+  chat history header) opens a local import box pre-filled with the JSON —
+  nothing is sent to the model. **Import into chat** verifies the SHA-256
+  checksum and secret guard, asks for explicit confirmation, then adds the
+  imported chat as a new conversation and displays its messages in the chat
+  view. **Choose file…** still imports a saved capsule file. No existing chat
+  is overwritten.
+
 ## 0.1.24
 
 - **Context Capsule (checksummed single-chat export/import):** each chat in the

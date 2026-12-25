@@ -1434,6 +1434,65 @@ async function exportChatCapsule(id) {
     return { uri: target, checksum: capsule.checksum };
 }
 
+async function importCapsuleChat(capsule) {
+    const title = asText(capsule.chat.title, 80) || 'Imported chat';
+    const count = Array.isArray(capsule.chat.messages) ? capsule.chat.messages.length : 0;
+    const choice = await vscode.window.showWarningMessage(
+        'Import chat capsule "' + title + '" (' + count + ' messages) into local VS Code history? The capsule checksum was verified.',
+        { modal: true },
+        'Import'
+    );
+    if (choice !== 'Import') { return null; }
+    const chat = normalizeChat(capsule.chat);
+    chat.id = newChatId();
+    chat.title = asText(title, 72) + ' (imported)';
+    chat.updatedAt = nowIso();
+    history.chats.push(chat);
+    if (history.chats.length > HISTORY_LIMITS.maxChats) {
+        history.chats = history.chats.slice(-HISTORY_LIMITS.maxChats);
+    }
+    history.activeId = chat.id;
+    cancelContinue();
+    await saveHistory();
+    postHistory();
+    postToPanel({
+        type: 'notice',
+        answer: 'Chat capsule imported into local history as "' + chat.title + '". Checksum verified; no network or model call was used.',
+        label: 'CHAT CAPSULE — imported',
+        hints: []
+    });
+    return chat;
+}
+
+async function importCapsuleFromText(text) {
+    ensureHistory(extensionContext);
+    let capsule;
+    try {
+        capsule = parseChatCapsule(text);
+    } catch (error) {
+        const reason = error && error.message ? String(error.message) : 'invalid capsule';
+        postToPanel({
+            type: 'notice',
+            answer: 'Capsule import blocked: ' + reason + '.',
+            label: 'CHAT CAPSULE — invalid',
+            hints: ['Only checksummed ai-chat-capsule/v1 JSON is accepted.']
+        });
+        return null;
+    }
+    const scan = scanForSecrets(chatSecretScanText(capsule.chat));
+    if (scan.flagged) {
+        postToPanel({
+            type: 'notice',
+            answer: 'Capsule import blocked: possible credential detected (' + scan.labels.join(', ')
+                + '). Remove secrets from the capsule before importing.',
+            label: 'CHAT CAPSULE — blocked by secret guard',
+            hints: []
+        });
+        return null;
+    }
+    return importCapsuleChat(capsule);
+}
+
 async function importChatCapsule() {
     ensureHistory(extensionContext);
     const picks = await vscode.window.showOpenDialog({
@@ -1467,57 +1526,7 @@ async function importChatCapsule() {
         postToPanel({ type: 'notice', answer: 'Capsule import blocked: file exceeds the safety size limit.', label: 'CHAT CAPSULE', hints: [] });
         return null;
     }
-    let capsule;
-    try {
-        capsule = parseChatCapsule(raw);
-    } catch (error) {
-        const reason = error && error.message ? String(error.message) : 'invalid capsule';
-        postToPanel({
-            type: 'notice',
-            answer: 'Capsule import blocked: ' + reason + '.',
-            label: 'CHAT CAPSULE — invalid',
-            hints: ['Only checksummed ai-chat-capsule/v1 files are accepted.']
-        });
-        return null;
-    }
-    const scan = scanForSecrets(chatSecretScanText(capsule.chat));
-    if (scan.flagged) {
-        postToPanel({
-            type: 'notice',
-            answer: 'Capsule import blocked: possible credential detected (' + scan.labels.join(', ')
-                + '). Remove secrets from the capsule before importing.',
-            label: 'CHAT CAPSULE — blocked by secret guard',
-            hints: []
-        });
-        return null;
-    }
-    const title = asText(capsule.chat.title, 80) || 'Imported chat';
-    const count = Array.isArray(capsule.chat.messages) ? capsule.chat.messages.length : 0;
-    const choice = await vscode.window.showWarningMessage(
-        'Import chat capsule "' + title + '" (' + count + ' messages) into local VS Code history? The capsule checksum was verified.',
-        { modal: true },
-        'Import'
-    );
-    if (choice !== 'Import') { return null; }
-    const chat = normalizeChat(capsule.chat);
-    chat.id = newChatId();
-    chat.title = asText(title, 72) + ' (imported)';
-    chat.updatedAt = nowIso();
-    history.chats.push(chat);
-    if (history.chats.length > HISTORY_LIMITS.maxChats) {
-        history.chats = history.chats.slice(-HISTORY_LIMITS.maxChats);
-    }
-    history.activeId = chat.id;
-    cancelContinue();
-    await saveHistory();
-    postHistory();
-    postToPanel({
-        type: 'notice',
-        answer: 'Chat capsule imported into local history as "' + chat.title + '". Checksum verified; no network or model call was used.',
-        label: 'CHAT CAPSULE — imported',
-        hints: []
-    });
-    return chat;
+    return importCapsuleFromText(raw);
 }
 
 // Topic chips are labelled offline reference answers. They are recorded in the
@@ -1790,6 +1799,8 @@ function openPanel(context) {
             await exportChatCapsule(message.id);
         } else if (message.type === 'importChatCapsule') {
             await importChatCapsule();
+        } else if (message.type === 'importCapsuleText') {
+            await importCapsuleFromText(message.text);
         } else if (message.type === 'clearChat') {
             await clearChat();
         } else if (message.type === 'toggleLock') {
@@ -1969,6 +1980,7 @@ module.exports = {
     exportChat,
     exportChatCapsule,
     importChatCapsule,
+    importCapsuleFromText,
     buildChatCapsule,
     parseChatCapsule,
     clearChat,

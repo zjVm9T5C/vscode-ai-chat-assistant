@@ -97,6 +97,12 @@ button.wrap-code { margin-top:7px; font-size:14px; padding:6px 10px;
 #aiMinding { padding:6px 8px; border-left:3px solid var(--vscode-editorWarning-foreground, #d29922);
   background: var(--vscode-editorWidget-background, #18213a); border-radius:2px; }
 .secret-guard button { margin-right:8px; }
+#capsuleImportBox { display:none; border:2px solid var(--vscode-panel-border, #5a6685);
+  border-radius:4px; padding:8px 10px; margin-bottom:10px;
+  background: var(--vscode-editorWidget-background, #18213a); }
+#capsuleImportBox.visible { display:block; }
+#capsuleImportBox textarea { width:100%; min-height:90px; box-sizing:border-box; }
+#capsuleImportBox button { margin-right:8px; }
 .composer { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-start; }
 .footer-bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center;
   border-top:2px solid var(--vscode-panel-border, #5a6685); padding-top:10px; margin-top:12px; }
@@ -266,7 +272,8 @@ body.easy-read .slide-content { border-left:6px solid #000000; }
 body.easy-read .slide-progress { border:2px solid #000000; background:#ffffff; }
 body.easy-read .slide-progress > span { background:#000000; }
 body.easy-read .msg pre, body.easy-read .code-block, body.easy-read .code-meta,
-body.easy-read .diagnostics, body.easy-read #aiMinding { color:#000000; background:#f2f2f2; border:1px solid #000000; }
+body.easy-read .diagnostics, body.easy-read #aiMinding,
+body.easy-read #capsuleImportBox { color:#000000; background:#f2f2f2; border:2px solid #000000; }
 body.easy-read .code-lang, body.easy-read .code-badge,
 body.easy-read .shell-risk, body.easy-read .risk-chip, body.easy-read .risk-high { color:#000000; border:1px solid #000000; }
 body.easy-read button#diagnostics { color:#000000; background:#ffffff; border:2px solid #000000; }
@@ -492,6 +499,25 @@ const SCRIPT = `
   }
   function post(type, payload) {
     if (vscode) { vscode.postMessage(Object.assign({ type: type }, payload || {})); }
+  }
+  function looksLikeCapsuleJson(text) {
+    var trimmed = String(text == null ? '' : text).trim();
+    return trimmed.charAt(0) === '{' && trimmed.indexOf('"schema"') !== -1
+      && trimmed.indexOf('"ai-chat-capsule/v1"') !== -1;
+  }
+  function showCapsuleImport(prefill) {
+    var box = document.getElementById('capsuleImportBox');
+    var field = document.getElementById('capsuleJson');
+    if (!box || !field) { return; }
+    field.value = String(prefill || '');
+    box.className = 'visible';
+    field.focus();
+  }
+  function hideCapsuleImport() {
+    var box = document.getElementById('capsuleImportBox');
+    var field = document.getElementById('capsuleJson');
+    if (box) { box.className = ''; }
+    if (field) { field.value = ''; }
   }
   function showMinding(kind) {
     var el = document.getElementById('aiMinding');
@@ -1178,6 +1204,15 @@ const SCRIPT = `
     var input = document.getElementById('prompt');
     var message = input.value.trim();
     if (!message) { return; }
+    if (looksLikeCapsuleJson(message)) {
+      hideSecretGuard();
+      showCapsuleImport(message);
+      input.value = '';
+      add('assistant', 'Detected chat capsule JSON. Review it and click "Import into chat" '
+        + '(or "Choose file…"); nothing was sent to the model.',
+        'CHAT CAPSULE — ready to import', []);
+      return;
+    }
     var scan = scanSecrets(message);
     if (scan.flagged) {
       pendingAction = { type: 'send', payload: { message: message, topic: topic } };
@@ -1274,7 +1309,22 @@ const SCRIPT = `
   });
   document.getElementById('importCapsule').addEventListener('click', function () {
     setContinue(false);
+    showCapsuleImport('');
+  });
+  document.getElementById('capsuleImportText').addEventListener('click', function () {
+    var field = document.getElementById('capsuleJson');
+    var text = field ? field.value.trim() : '';
+    if (!text) { return; }
+    hideSecretGuard();
+    hideCapsuleImport();
+    post('importCapsuleText', { text: text });
+  });
+  document.getElementById('capsuleImportFile').addEventListener('click', function () {
+    hideCapsuleImport();
     post('importChatCapsule');
+  });
+  document.getElementById('capsuleImportCancel').addEventListener('click', function () {
+    hideCapsuleImport();
   });
   document.getElementById('chatSearch').addEventListener('input', function (event) {
     historySearch = event.target.value || '';
@@ -1462,7 +1512,7 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '</aside>',
         '<div class="workspace">',
         '<aside class="history-panel">',
-        '<div class="history-head"><h2>CHAT HISTORY</h2><span class="chat-actions"><button id="importCapsule" class="secondary" title="Import a checksummed chat capsule JSON (local file, explicit confirmation)">Import</button><button id="newChat" title="Start a new chat">+ New chat</button></span></div>',
+        '<div class="history-head"><h2>CHAT HISTORY</h2><span class="chat-actions"><button id="importCapsule" class="secondary" title="Import a chat capsule: paste checksummed JSON or choose a local file">Import JSON</button><button id="newChat" title="Start a new chat">+ New chat</button></span></div>',
         '<input id="chatSearch" class="history-search" type="search" placeholder="Search chats or answers…" aria-label="Search local chats" autocomplete="off">',
         '<div id="historyCount" class="history-note" aria-live="polite"></div>',
         '<div id="historyList"></div>',
@@ -1485,6 +1535,14 @@ function renderChatHtml(state, cspSource, history, easyRead) {
         '<div id="lockedBar" class="locked-bar" role="status"><span class="note">🔒 This conversation is locked. New messages are disabled; unlock to resume.</span><button id="unlockHere" class="secondary">Unlock conversation</button></div>',
         '<div id="secretGuard" class="secret-guard" role="alert"></div>',
         '<div id="aiMinding" class="note" role="status">AI reminder: review before sending. If the local model is enabled, your text is sent to the selected loopback model only; never include secrets/credentials.</div>',
+        '<div id="capsuleImportBox" role="region" aria-label="Import chat capsule JSON">',
+        '<div class="note">Paste a checksummed <code>ai-chat-capsule/v1</code> JSON here, or choose a local capsule file. '
+        + 'The imported chat is added as a new conversation and shown here; no existing chat is overwritten.</div>',
+        '<textarea id="capsuleJson" placeholder="Paste chat capsule JSON here" aria-label="Chat capsule JSON"></textarea>',
+        '<div><button id="capsuleImportText">Import into chat</button>'
+        + '<button id="capsuleImportFile" class="secondary">Choose file…</button>'
+        + '<button id="capsuleImportCancel" class="secondary">Cancel</button></div>',
+        '</div>',
         '<div class="presets" id="presets" aria-label="Local prompt presets"></div>',
         '<div class="composer">',
         '<textarea id="prompt" placeholder="Ask a question, or type a code comment like: // php code echo hello word with reverse engnier  |  # python code function connect to database"></textarea>',

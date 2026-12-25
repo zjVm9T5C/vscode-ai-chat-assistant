@@ -110,3 +110,30 @@ test('capsule import rejects tampered JSON and credential-like content', async (
     await waitFor(() => mock.posted.some((m) => m.type === 'notice' && /blocked by secret guard/.test(m.label)));
     assert.ok(exported);
 });
+
+test('capsule JSON pasted into chat imports and is shown in chat history', async () => {
+    const { mock, ext } = loadCapsuleExt();
+    const exported = await ext.exportChatCapsule(ext.historySnapshot().activeId);
+    assert.ok(exported);
+    const json = mock.virtualFiles[exported.uri.fsPath].toString('utf8');
+    mock.setWarningChoice('Import');
+    const imported = await ext.importCapsuleFromText(json);
+    assert.ok(imported);
+    assert.match(imported.title, /\(imported\)$/);
+    const historyMsg = mock.posted.filter((m) => m.type === 'history').pop();
+    assert.ok(historyMsg, 'webview must receive history so the imported chat is shown');
+    assert.equal(historyMsg.history.activeId, imported.id);
+    const shown = historyMsg.history.chats.find((c) => c.id === imported.id);
+    assert.ok(shown);
+    assert.deepEqual(shown.messages.map((m) => m.text),
+        ext.historySnapshot().chats.find((c) => c.id === imported.id).messages.map((m) => m.text));
+
+    // Tampered JSON is rejected before consent.
+    assert.equal(await ext.importCapsuleFromText(json.replace('"schema"', '"schema-x"')), null);
+    // Credential-like capsule JSON is blocked by the secret guard.
+    const secretCapsule = ext.buildChatCapsule({
+        id: 's2', title: 'Secret',
+        messages: [{ role: 'user', text: 'ghp_' + 'B'.repeat(30), label: '', hints: [], at: '2026-12-25T00:00:00.000Z' }]
+    });
+    assert.equal(await ext.importCapsuleFromText(JSON.stringify(secretCapsule)), null);
+});

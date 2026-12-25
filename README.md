@@ -207,7 +207,10 @@ Constraints hints to a request.
   explicit confirmation. Capsules are size-capped and blocked by the secret
   guard if credential-like text is present; imports always create a new chat
   and never overwrite existing history. Everything stays local.
-- **Diagnostics:** the header **Diagnostics** button (or
+ You can also paste a capsule JSON directly into the chat composer and click
+  **Send**, or click **Import JSON** in the chat history header, then **Import
+  into chat** — the imported conversation is shown immediately in the chat
+  view.- **Diagnostics:** the header **Diagnostics** button (or
   `AI Chat: Show AI Chat Diagnostics`) displays loopback readiness, sanitized
   last error, last latency, effective settings/timeouts and local history
   counts. It reads no credentials, files or external hosts.

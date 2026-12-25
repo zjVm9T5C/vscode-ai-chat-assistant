@@ -31,11 +31,15 @@ test('webview includes readiness, presets, guard and explicit action controls', 
         false
     );
     for (const id of ['modelStatus', 'diagnostics', 'diagnosticsBox', 'warmModel',
-        'presets', 'secretGuard', 'modelProgress', 'aiMinding', 'importCapsule']) {
+        'presets', 'secretGuard', 'modelProgress', 'aiMinding', 'importCapsule',
+        'capsuleImportBox', 'capsuleJson', 'capsuleImportText', 'capsuleImportFile']) {
         assert.ok(html.includes('id="' + id + '"'), 'missing ' + id);
     }
     const script = extractScript(html);
+    assert.match(script, /looksLikeCapsuleJson/);
+    assert.match(script, /CHAT CAPSULE — ready to import/);
     assert.match(script, /post\('exportChatCapsule'/);
+    assert.match(script, /post\('importCapsuleText'/);
     assert.match(script, /post\('importChatCapsule'/);
     assert.match(script, /showMinding\(/);
     assert.match(script, /AI reminder: review before sending/);
