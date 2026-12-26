@@ -545,10 +545,12 @@ const SCRIPT = `
       if (m && m.role === 'user') { users += 1; }
       else if (m && m.role === 'assistant') { assistants += 1; }
     });
-    var sum = /^[a-f0-9]{64}$/i.test(String(parsed.checksum || ''))
-      ? String(parsed.checksum).slice(0, 12) + '…' : 'not shown';
-    box.textContent = 'Preview (local only): "' + title + '" · ' + parsed.chat.messages.length
-      + ' messages (' + users + ' user, ' + assistants + ' assistant) · checksum ' + sum
+    var sumOk = /^[a-f0-9]{64}$/i.test(String(parsed.checksum || ''));
+    var sum = sumOk ? String(parsed.checksum).slice(0, 12) + '…' : 'missing/invalid (import will be blocked)';
+    var count = parsed.chat.messages.length;
+    var capNote = count > 160 ? ' (import caps to 160)' : '';
+    box.textContent = 'Preview (local only): "' + title + '" · ' + count
+      + ' messages' + capNote + ' (' + users + ' user, ' + assistants + ' assistant) · checksum ' + sum
       + '. Full checksum and secret guard are verified on import.';
   }
   function showMinding(kind) {
@@ -1364,7 +1366,8 @@ const SCRIPT = `
     post('importCapsuleText', { text: text });
   });
   document.getElementById('capsuleImportFile').addEventListener('click', function () {
-    hideCapsuleImport();
+    hideSecretGuard();
+    capsuleImportPending = true;
     post('importChatCapsule');
   });
   document.getElementById('capsuleImportCancel').addEventListener('click', function () {

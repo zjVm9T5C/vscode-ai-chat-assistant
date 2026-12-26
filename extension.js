@@ -1448,7 +1448,10 @@ async function importCapsuleChat(capsule) {
         { modal: true },
         'Import'
     );
-    if (choice !== 'Import') { return null; }
+    if (choice !== 'Import') {
+        postToPanel({ type: 'notice', answer: 'Capsule import cancelled.', label: 'CHAT CAPSULE — cancelled', hints: [] });
+        return null;
+    }
     const chat = normalizeChat(capsule.chat);
     chat.id = newChatId();
     chat.title = asText(title, 72) + ' (imported)';
@@ -1509,7 +1512,10 @@ async function importChatCapsule() {
         filters: { 'AI Chat Capsule': ['json'] },
         openLabel: 'Import Chat Capsule'
     });
-    if (!picks || !picks.length) { return null; }
+    if (!picks || !picks.length) {
+        postToPanel({ type: 'notice', answer: 'Capsule import cancelled.', label: 'CHAT CAPSULE — cancelled', hints: [] });
+        return null;
+    }
     const uri = picks[0];
     let stat;
     try {

@@ -210,9 +210,10 @@ Constraints hints to a request.
   You can also paste a capsule JSON directly into the chat composer and click
   **Send**, or click **Import JSON** in the chat history header, then **Import
   into chat** — the imported conversation is shown immediately in the chat
-  view. Imported chats display a provenance note with the verified checksum prefix,
-  and the import box shows a local preview (title, counts, checksum prefix; no
-  message text) before confirmation. A rejected import keeps the pasted JSON
+  view. If the conversation is locked, use **Import JSON** (Send is disabled;
+  capsule import still creates a new chat). Imported chats display a provenance note with the verified checksum prefix,
+  and the import box shows a local preview (title, raw counts, checksum prefix; no
+  message text) before confirmation. A rejected/cancelled import keeps the pasted JSON
   for correction.
 - **Diagnostics:** the header **Diagnostics** button (or
   `AI Chat: Show AI Chat Diagnostics`) displays loopback readiness, sanitized

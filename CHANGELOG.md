@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.27
+
+- **Capsule import polish:** canceling the VS Code import confirmation or file
+  picker now posts a clear cancelled notice (prevents a stale webview pending
+  state); **Choose file…** keeps the import box/pasted JSON recoverable on
+  cancel/failure; preview marks missing/invalid checksums and notes raw-count
+  capping; README clarifies the locked-chat paste shortcut.
+
 ## 0.1.26
 
 - **Capsule import UX fixes:** local pre-import preview (title, message/role

@@ -78,6 +78,7 @@ test('capsule export -> import requires explicit consent and never overwrites hi
     mock.setWarningChoice(undefined);
     assert.equal(await ext.importChatCapsule(), null);
     assert.equal(ext.historySnapshot().chats.length, before.chats.length);
+    await waitFor(() => mock.posted.some((m) => m.type === 'notice' && m.label === 'CHAT CAPSULE — cancelled'));
 
     // Explicit consent: imported as a new chat with a fresh id.
     mock.setWarningChoice('Import');

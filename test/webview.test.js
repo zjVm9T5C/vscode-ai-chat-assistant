@@ -39,6 +39,7 @@ test('webview includes readiness, presets, guard and explicit action controls', 
     const script = extractScript(html);
     assert.match(script, /function updateCapsulePreview/);
     assert.match(script, /capsuleImportPending/);
+    assert.match(script, /missing\/invalid \(import will be blocked\)/);
     assert.match(html, /Capsule import \(Import JSON\) still creates a new chat/);
     assert.match(script, /looksLikeCapsuleJson/);
     assert.match(script, /CHAT CAPSULE — ready to import/);
