@@ -2,7 +2,7 @@
   "name": "ai-chat-assistant",
   "displayName": "AI Chat Assistant (Local / Offline)",
   "description": "Local chat with clearly-labelled offline answers about Kubernetes state and programming languages, plus a Get Hints guide for adding Goal/Environment/Preference/Constraints context. JSON-driven feature auto-config; optional loopback-only adapter; no tokens.",
-  "version": "0.1.27",
+  "version": "0.1.28",
   "publisher": "local",
   "license": "MIT",
   "engines": {
@@ -43,7 +43,9 @@
     "onCommand:aiChat.exportCapsule",
     "onCommand:aichat.exportCapsule",
     "onCommand:aiChat.importCapsule",
-    "onCommand:aichat.importCapsule"
+    "onCommand:aichat.importCapsule",
+    "onCommand:aiChat.importCapsuleFromEditor",
+    "onCommand:aichat.importCapsuleFromEditor"
   ],
   "main": "./extension.js",
   "contributes": {
@@ -149,6 +151,14 @@
         "command": "aichat.importCapsule",
         "title": "Import AI Chat Capsule (lowercase alias)",
         "category": "AI Chat"
+      },
+      {
+        "command": "aiChat.importCapsuleFromEditor",
+        "title": "AI Chat: Import AI Chat Capsule from Active Editor"
+      },
+      {
+        "command": "aichat.importCapsuleFromEditor",
+        "title": "AI Chat: Import AI Chat Capsule from Active Editor (alias)"
       }
     ],
     "configuration": {

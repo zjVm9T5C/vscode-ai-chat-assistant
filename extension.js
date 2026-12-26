@@ -1503,6 +1503,34 @@ async function importCapsuleFromText(text) {
     return importCapsuleChat(capsule);
 }
 
+async function importChatCapsuleFromEditor() {
+    ensureHistory(extensionContext);
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) {
+        postToPanel({
+            type: 'notice',
+            answer: 'No active editor. Open a capsule JSON file or select capsule JSON, then run this command.',
+            label: 'CHAT CAPSULE',
+            hints: []
+        });
+        return null;
+    }
+    const selection = editor.selection;
+    const text = selection && !selection.isEmpty
+        ? editor.document.getText(selection)
+        : editor.document.getText();
+    if (!String(text || '').trim()) {
+        postToPanel({
+            type: 'notice',
+            answer: 'Active editor is empty. Select capsule JSON or open a capsule file.',
+            label: 'CHAT CAPSULE',
+            hints: []
+        });
+        return null;
+    }
+    return importCapsuleFromText(text);
+}
+
 async function importChatCapsule() {
     ensureHistory(extensionContext);
     const picks = await vscode.window.showOpenDialog({
@@ -1912,6 +1940,12 @@ function activate(context) {
         vscode.commands.registerCommand('aiChat.importCapsule', () => importChatCapsule()),
         vscode.commands.registerCommand('aichat.importCapsule', () =>
             vscode.commands.executeCommand('aiChat.importCapsule')),
+        vscode.commands.registerCommand('aiChat.importCapsuleFromEditor', async () => {
+            openPanel(extensionContext);
+            return importChatCapsuleFromEditor();
+        }),
+        vscode.commands.registerCommand('aichat.importCapsuleFromEditor', () =>
+            vscode.commands.executeCommand('aiChat.importCapsuleFromEditor')),
         vscode.commands.registerCommand('aiChat.diagnostics', () => showDiagnostics()),
         vscode.commands.registerCommand('aichat.diagnostics', () =>
             vscode.commands.executeCommand('aiChat.diagnostics')),
@@ -1993,6 +2027,7 @@ module.exports = {
     exportChat,
     exportChatCapsule,
     importChatCapsule,
+    importChatCapsuleFromEditor,
     importCapsuleFromText,
     buildChatCapsule,
     parseChatCapsule,

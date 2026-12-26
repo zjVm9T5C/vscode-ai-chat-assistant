@@ -203,10 +203,16 @@ Constraints hints to a request.
   stays offline, and that secrets/credentials must not be included.
 - **Context Capsule:** export one chat as a checksummed `ai-chat-capsule/v1`
   JSON file (`⇩` in the chat list, or `AI Chat: Export AI Chat Capsule`), and
-  import it back with **Import** (or `AI Chat: Import AI Chat Capsule`) after
+  import it back with **Import JSON** (or `AI Chat: Import AI Chat Capsule`) after
   explicit confirmation. Capsules are size-capped and blocked by the secret
   guard if credential-like text is present; imports always create a new chat
   and never overwrite existing history. Everything stays local.
+
+  Or run `AI Chat: Import AI Chat Capsule from Active Editor` to import
+  capsule JSON from the active editor selection (or whole document when nothing
+  is selected), with the same checksum/secret-guard/consent checks. The editor
+  is never modified.
+
   You can also paste a capsule JSON directly into the chat composer and click
   **Send**, or click **Import JSON** in the chat history header, then **Import
   into chat** — the imported conversation is shown immediately in the chat

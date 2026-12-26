@@ -112,6 +112,36 @@ test('capsule import rejects tampered JSON and credential-like content', async (
     assert.ok(exported);
 });
 
+test('capsule import from active editor uses selection (or full document) and requires consent', async () => {
+    const { mock, ext } = loadCapsuleExt();
+    const exported = await ext.exportChatCapsule(ext.historySnapshot().activeId);
+    const json = mock.virtualFiles[exported.uri.fsPath].toString('utf8');
+
+    // Selection contains capsule JSON.
+    mock.vscode.window.activeTextEditor = {
+        document: { getText() { return json; } },
+        selection: { isEmpty: false }
+    };
+    mock.setWarningChoice('Import');
+    const imported = await ext.importChatCapsuleFromEditor();
+    assert.ok(imported);
+    assert.match(imported.title, /\(imported\)$/);
+});
+
+test('capsule import from active editor reports missing editor / empty content', async () => {
+    const { mock, ext } = loadCapsuleExt();
+    mock.vscode.window.activeTextEditor = undefined;
+    assert.equal(await ext.importChatCapsuleFromEditor(), null);
+    await waitFor(() => mock.posted.some((m) => m.type === 'notice' && /No active editor/.test(m.answer)));
+
+    mock.vscode.window.activeTextEditor = {
+        document: { getText() { return '   '; } },
+        selection: { isEmpty: true }
+    };
+    assert.equal(await ext.importChatCapsuleFromEditor(), null);
+    await waitFor(() => mock.posted.some((m) => m.type === 'notice' && /empty/.test(m.answer)));
+});
+
 test('capsule JSON pasted into chat imports and is shown in chat history', async () => {
     const { mock, ext } = loadCapsuleExt();
     const exported = await ext.exportChatCapsule(ext.historySnapshot().activeId);

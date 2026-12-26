@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.28
+
+- Added `AI Chat: Import AI Chat Capsule from Active Editor` (plus lowercase
+  alias): imports checksummed `ai-chat-capsule/v1` JSON from the current editor
+  selection, or the whole document if nothing is selected. Uses the same
+  checksum, size cap, secret guard, explicit consent and new-chat import flow;
+  never writes to the editor or downloads anything.
+
 ## 0.1.27
 
 - **Capsule import polish:** canceling the VS Code import confirmation or file
