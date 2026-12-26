@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.29
+
+- Documentation-only release: README command table now lists all 12 canonical
+  `aiChat.*` commands with exact titles (plus `aichat.*` aliases), and the
+  Context Capsule section reflects 0.1.26–0.1.28 behaviour (locked-chat import,
+  provenance note, local preview with invalid-checksum warning,
+  rejected/cancelled import recovery, active-editor import). No extension code
+  changed.
+
 ## 0.1.28
 
 - Added `AI Chat: Import AI Chat Capsule from Active Editor` (plus lowercase

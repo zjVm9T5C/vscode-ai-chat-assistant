@@ -202,9 +202,9 @@ Constraints hints to a request.
   sending that input goes only to the selected loopback model (when enabled) or
   stays offline, and that secrets/credentials must not be included.
 - **Context Capsule:** export one chat as a checksummed `ai-chat-capsule/v1`
-  JSON file (`⇩` in the chat list, or `AI Chat: Export AI Chat Capsule`), and
-  import it back with **Import JSON** (or `AI Chat: Import AI Chat Capsule`) after
-  explicit confirmation. Capsules are size-capped and blocked by the secret
+  JSON file (`⇩` in the chat list, or `Export AI Chat Capsule (checksummed JSON)`),
+  and import it back with **Import JSON** (or `Import AI Chat Capsule
+  (checksummed JSON)`) after explicit confirmation. Capsules are size-capped and blocked by the secret
   guard if credential-like text is present; imports always create a new chat
   and never overwrite existing history. Everything stays local.
 
@@ -217,10 +217,13 @@ Constraints hints to a request.
   **Send**, or click **Import JSON** in the chat history header, then **Import
   into chat** — the imported conversation is shown immediately in the chat
   view. If the conversation is locked, use **Import JSON** (Send is disabled;
-  capsule import still creates a new chat). Imported chats display a provenance note with the verified checksum prefix,
-  and the import box shows a local preview (title, raw counts, checksum prefix; no
-  message text) before confirmation. A rejected/cancelled import keeps the pasted JSON
-  for correction.
+  capsule import still creates a new chat). Imported chats display a provenance
+  note with the verified checksum prefix ("stored chat text, not live host
+  evidence"), and the import box shows a local preview (title, raw counts,
+  checksum prefix; no message text) before confirmation, marking
+  missing/invalid checksums. A rejected/cancelled import keeps the pasted JSON
+  for correction; canceling the file picker or consent modal posts a clear
+  cancelled notice.
 - **Diagnostics:** the header **Diagnostics** button (or
   `AI Chat: Show AI Chat Diagnostics`) displays loopback readiness, sanitized
   last error, last latency, effective settings/timeouts and local history
@@ -327,16 +330,20 @@ Added by **Ops Keybindings**:
 
 ## Commands
 
-| Command | How to use it |
+| Command (`aiChat.*`, with `aichat.*` lowercase alias) | How to use it |
 | --- | --- |
-| `aiChat.open` | Command Palette (`Ctrl+Shift+P`) → type `Open AI Chat Assistant`; opens or focuses the chat panel. |
-| `aichat.open` | Lowercase alias for the same command, for owners who type `aichat.open` exactly. |
-| `aiChat.getHints` | Opens a local guide for adding Goal/Environment/Preference/Constraints hints. |
-| `aichat.getHints` | Lowercase alias for the hints command. |
-| `aiChat.autoConfig` | Applies `aiChat.autoConfig.*` from VS Code JSON to `aiChat.features.*`. |
-| `aichat.autoConfig` | Lowercase alias for the auto-config command. |
-| `aiChat.reloadWindow` | Reloads the VS Code window manually after a tools restart. |
-| `aichat.reloadWindow` | Lowercase alias for the manual window reload. |
+| `open` | Command Palette (`Ctrl+Shift+P`) → **Open AI Chat Assistant**; opens or focuses the chat panel. |
+| `getHints` | **Get Hints (How to Ask)** — opens a local guide for adding Goal/Environment/Preference/Constraints hints. |
+| `autoConfig` | **Auto Configure Features from VS Code JSON** — applies `aiChat.autoConfig.*` to `aiChat.features.*`. |
+| `reloadWindow` | **Reload AI Chat Assistant Window** — manually reloads the VS Code window after a tools restart. |
+| `continueCode` | **AI Chat: Continue Code from Comment** — continues code from the current line comment. |
+| `askSelection` | **Ask in Chat AI Assistant** — asks about the current editor selection. |
+| `explainSelection` | **Explain selection in Chat AI Assistant** — explains the current editor selection. |
+| `continueCodeSelection` | **Continue code selection in Chat AI Assistant** — continues code from the current editor selection. |
+| `diagnostics` | **Show AI Chat Diagnostics** — loopback readiness, sanitized last error/latency, effective settings and history counts. |
+| `exportCapsule` | **Export AI Chat Capsule (checksummed JSON)** — saves the active chat as a capsule to a local file. |
+| `importCapsule` | **Import AI Chat Capsule (checksummed JSON)** — chooses a capsule file and imports it as a new chat. |
+| `importCapsuleFromEditor` | **AI Chat: Import AI Chat Capsule from Active Editor** — imports capsule JSON from the editor selection (or whole document). |
 
 On startup (`onStartupFinished`) the extension re-reads only local `globalState`
 history, the easy-read flag and the labelled sample snapshot. This is a
